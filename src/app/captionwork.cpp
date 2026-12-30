@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QLineEdit>
+#include <QTextEdit>
 #include <QTimer>
 
 namespace {
@@ -293,15 +294,28 @@ void MainWindow::openText(const core::Id &id, bool lane) {
     m_videoText->show();
     m_videoText->activateWindow();
     if (lane) e->begin(); else { e->field()->setFocus(); e->field()->moveCursor(QTextCursor::End); e->onLive(); }       // анимации на время правки стоят
-    // Щёлкнули мимо — записано. Меню и окно цвета поле не закрывают
+    // Правка заканчивается щелчком по пустому месту просмотра или таймлайна. Панели, меню и окна её не закрывают:
+    // поправили там вид букв — клавиши возвращаются в текст, если только не печатают число или название
     m_textFocus = connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
-        if (!m_videoText || (now && m_videoText->isAncestorOf(now)) || m_fontWindow || QApplication::activePopupWidget()) return;
-        if (now && m_right->isAncestorOf(now)) return;         // панель справа правит выделенные буквы
-        if (now && now->window() == this) finishText(true);
+        if (m_videoText && !(now && m_videoText->isAncestorOf(now))) backToText();
     });
     m_textPlace.start(40, this);
     showGrips(m_workspace->project());
     showHint();
+}
+
+void MainWindow::backToText() {
+    if (m_textBack) return;
+    m_textBack = true;
+    QTimer::singleShot(30, this, [this] {
+        m_textBack = false;
+        if (!m_videoText || m_videoText->isAncestorOf(QApplication::focusWidget())) return;
+        if (QApplication::mouseButtons() != Qt::NoButton || QApplication::activePopupWidget()) return backToText();       // тянут ползунок, открыто меню
+        const QWidget *top = QApplication::activeWindow(), *on = QApplication::focusWidget();
+        if (!top || (top != this && top != m_videoText) || qobject_cast<const QLineEdit *>(on) || qobject_cast<const QTextEdit *>(on)) return;
+        m_videoText->activateWindow();
+        m_videoText->editor->field()->setFocus();
+    });
 }
 
 // Поле едет за надписью: сдвинули окно, приблизили кадр
@@ -432,6 +446,12 @@ std::optional<letters::CaptionHit> MainWindow::formHit(const core::Project &p, c
         if (near_ >= 0) return H{H::Lean, near_};
         const auto sides = core::boxInView(core::carried(leanBox(p, *form), ride), *p.settings(), m_player->frameRect(), s.width(), s.height(), core::kFree);
         if (letters::captionHit(b, s.width(), s.height(), px.x(), px.y(), 0, 0, &sides).what == H::Body) return H{H::Body, -1};
+        if (form->bent() && !ride.flat()) {                    // дуга выходит за прямые между углами
+            const core::Rect f = m_player->frameRect();
+            const core::Spot own = ride.back({(px.x() - f.x) * p.settings()->width / f.w, (px.y() - f.y) * p.settings()->height / f.h});
+            double u = 0, v = 0;
+            if (form->at(own.x, own.y, u, v)) return H{H::Body, -1};
+        }
     }
     return {};
 }
@@ -489,16 +509,16 @@ void MainWindow::formGrips(const core::Project &p, engine::PreviewScene::Grips &
     const auto form = formOf(p, m_formed);
     if (!form) return;
     const core::Ride ride = rideOfCue(p, m_formed);
-    if (m_forming == Forming::Corners) { g.box = core::carried(leanBox(p, *form), ride); g.handles = g.corners = g.free = true; return; }
+    if (m_forming == Forming::Corners) { g.box = core::carried(leanBox(p, *form), ride); g.handles = g.corners = g.free = true; for (const auto &l : form->edge()) { auto &to = g.lines.emplace_back(); for (const auto &q : l) to.push_back(ride.plane(q.x, q.y)); } return; }
     for (const auto &l : form->lines()) { auto &to = g.lines.emplace_back(); for (const auto &q : l) to.push_back(ride.plane(q.x, q.y)); }
     for (const auto &q : form->pins()) g.pins.push_back(ride.plane(q.x, q.y));
 }
 
-// Углы перспективы с полем: сетка, если она есть, их не сдвигает
+// Углы перспективы с полем; у согнутой — на самом её крае, без поля
 core::FrameBox MainWindow::leanBox(const core::Project &p, const letters::Form &form) const {
     const core::Rect f = m_player->frameRect();
     core::FrameBox b = form.straight();
-    const auto q = form.corners(f.w > 0 ? kPad * m_preview->devicePixelRatioF() * p.settings()->width / f.w : 0);
+    const auto q = form.corners(f.w > 0 && !form.bent() ? kPad * m_preview->devicePixelRatioF() * p.settings()->width / f.w : 0);
     for (std::size_t i = 0; i < 4; ++i) { b.x[i] = q[i].x; b.y[i] = q[i].y; }
     return b;
 }
@@ -673,6 +693,24 @@ void MainWindow::copyAbove() {
     m_messages->show(core::MessageKind::Info, tx(fresh.size() > 1 ? "caption.copies" : "caption.copy"));
 }
 
+// «Форма» надписи или картинки
+MenuItem MainWindow::formItem(const core::Id &id) {
+    MenuItem form;
+    form.text = tx("cue.shape");
+    form.sub = [this, id] {
+        QList<MenuItem> f;
+        const auto add = [&](const char *text, bool on, bool can, std::function<void()> run) { MenuItem m; m.text = tx(text); m.checked = on; m.enabled = can; m.run = std::move(run); f << m; };
+        const auto mode = [&](const char *text, Forming what) { const bool on = m_forming == what && m_formed == id; add(text, on, true, [this, id, what, on] { setForming(on ? core::Id() : id, on ? Forming::None : what); }); };
+        mode("form.corners.pull", Forming::Corners);
+        mode("form.mesh.pull", Forming::Mesh);
+        f << MenuItem::separator();
+        add("step.form.corners.off", false, leans(m_workspace->project(), id), [this, id] { changeForm([id](core::Project &p) { return straighten(p, id, false); }, "step.form.corners.off"); });
+        add("step.form.mesh.off", false, bent(m_workspace->project(), id), [this, id] { changeForm([id](core::Project &p) { return straighten(p, id, true); }, "step.form.mesh.off"); });
+        return f;
+    };
+    return form;
+}
+
 QList<MenuItem> MainWindow::captionMenu(const core::Id &id) {
     const auto c = m_workspace->project().get<core::Cue>(id);
     QList<MenuItem> l;
@@ -684,22 +722,7 @@ QList<MenuItem> MainWindow::captionMenu(const core::Id &id) {
     item("cue.look.copy", [this, id] { copyLook(id); });
     item("cue.look.paste", m_lookCopied ? std::function<void()>([this] { pasteLook(); }) : nullptr);
     l << MenuItem::separator();
-    {
-        MenuItem form;
-        form.text = tx("cue.shape");
-        form.sub = [this, id] {
-            QList<MenuItem> f;
-            const auto add = [&](const char *text, bool on, bool can, std::function<void()> run) { MenuItem m; m.text = tx(text); m.checked = on; m.enabled = can; m.run = std::move(run); f << m; };
-            const auto mode = [&](const char *text, Forming what) { const bool on = m_forming == what && m_formed == id; add(text, on, true, [this, id, what, on] { setForming(on ? core::Id() : id, on ? Forming::None : what); }); };
-            mode("form.corners.pull", Forming::Corners);
-            mode("form.mesh.pull", Forming::Mesh);
-            f << MenuItem::separator();
-            add("step.form.corners.off", false, letters::leansEver(m_workspace->project(), id), [this, id] { changeForm([id](core::Project &p) { return letters::straighten(p, id, false); }, "step.form.corners.off"); });
-            add("step.form.mesh.off", false, letters::bentEver(m_workspace->project(), id), [this, id] { changeForm([id](core::Project &p) { return letters::straighten(p, id, true); }, "step.form.mesh.off"); });
-            return f;
-        };
-        l << form;
-    }
+    l << formItem(id);
     l << bindMenu();
     l << MenuItem::separator();
     if (const QString s = QString::fromStdString(c->original).trimmed(); !s.isEmpty()) item("cue.original.copy", [this, s] { QApplication::clipboard()->setText(s); m_hint->flash(tx("cue.original.copied")); });

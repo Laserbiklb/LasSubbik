@@ -69,8 +69,72 @@ Spot Form::under(double x, double y) const {
 }
 bool Form::at(double x, double y, double &u, double &v) const { return m_mesh.inverse(under(x, y), u, v); }
 
+bool Form::hugs(std::array<Spot, 4> &q) const {
+    const Spot at_[]{m_mesh.at(0, 0), m_mesh.at(1, 0), m_mesh.at(1, 1), m_mesh.at(0, 1)};
+    for (std::size_t i = 0; i < 4; ++i) q[i] = {m_frame.left + at_[i].x * m_frame.wide(), m_frame.top + at_[i].y * m_frame.high()};
+    for (std::size_t i = 0; i < 4; ++i) {
+        const Spot &a = q[i], &b = q[(i + 1) % 4], &c = q[(i + 2) % 4];
+        if ((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) < .08 * m_frame.wide() * m_frame.high()) return false;
+    }
+    return true;
+}
+std::array<Spot, 4> Form::held() const {
+    std::array<Spot, 4> q{Spot{m_frame.left, m_frame.top}, {m_frame.right, m_frame.top}, {m_frame.right, m_frame.bottom}, {m_frame.left, m_frame.bottom}};
+    if (!bent() || hugs(q)) return q;
+    // Концы сошлись или перекрутились — прямоугольник вокруг согнутого листа
+    double l = 1e300, t = 1e300, r = -1e300, b = -1e300;
+    constexpr int n = 24;
+    for (int j = 0; j <= n; ++j) for (int i = 0; i <= n; ++i) { const Spot s = m_mesh.at(double(i) / n, double(j) / n); l = std::min(l, s.x); r = std::max(r, s.x); t = std::min(t, s.y); b = std::max(b, s.y); }
+    const auto put = [&](double x, double y) { return Spot{m_frame.left + x * m_frame.wide(), m_frame.top + y * m_frame.high()}; };
+    return {put(l, t), put(r, t), put(r, b), put(l, b)};
+}
+std::vector<std::vector<Point>> Form::edge() const {
+    std::array<Spot, 4> q;
+    if (!bent() || !hugs(q)) return {};
+    std::vector<std::vector<Point>> r(4);
+    for (int i = 0; i <= 48; ++i) {
+        const double k = i / 48.;
+        r[0].push_back(on(m_mesh.at(k, 0)));
+        r[1].push_back(on(m_mesh.at(1, k)));
+        r[2].push_back(on(m_mesh.at(1 - k, 1)));
+        r[3].push_back(on(m_mesh.at(0, 1 - k)));
+    }
+    return r;
+}
+std::array<Spot, 4> Form::leant(double unit) const {
+    const auto own = held();
+    const auto now = corners();
+    std::array<Spot, 4> r;
+    for (std::size_t i = 0; i < 4; ++i) { const Spot q = plain(now[i].x, now[i].y); r[i] = {(q.x - own[i].x) / unit, (q.y - own[i].y) / unit}; }
+    return r;
+}
+std::optional<Json> Form::lean(const std::array<Spot, 4> &by, double unit) const {
+    Plane q;
+    if (!bent()) { const Json j = cornersJson(by); return j.isNull() || perspective(m_frame, j, unit, q) ? std::optional(j) : std::nullopt; }
+    // Записаны углы ровного листа: куда их уводит то же преобразование, что ведёт углы согнутого
+    const auto own = held();
+    auto to = own;
+    for (std::size_t i = 0; i < 4; ++i) { to[i].x += by[i].x * unit; to[i].y += by[i].y * unit; }
+    Plane from, there;
+    if (!planeTo(m_frame, own, from) || !planeTo(m_frame, to, there)) return {};
+    const Plane n = from.back().then(there);
+    const double side = n.depth(own[0].x, own[0].y);
+    const Spot flat[]{{m_frame.left, m_frame.top}, {m_frame.right, m_frame.top}, {m_frame.right, m_frame.bottom}, {m_frame.left, m_frame.bottom}};
+    std::array<Spot, 4> r;
+    for (std::size_t i = 0; i < 4; ++i) {
+        if (n.depth(flat[i].x, flat[i].y) / side < .02) return {};         // угол листа ушёл за горизонт
+        const Spot p = n(flat[i].x, flat[i].y);
+        r[i] = {(p.x - flat[i].x) / unit, (p.y - flat[i].y) / unit};
+        if (!(std::abs(r[i].x) < 1e5 && std::abs(r[i].y) < 1e5)) return {};
+    }
+    const Json j = cornersJson(r);
+    return j.isNull() || perspective(m_frame, j, unit, q) ? std::optional(j) : std::nullopt;
+}
+
 std::array<Point, 4> Form::corners(double pad) const {
-    const std::array<Point, 4> q{on({0, 0}), on({1, 0}), on({1, 1}), on({0, 1})};
+    const auto own = held();
+    std::array<Point, 4> q;
+    for (std::size_t i = 0; i < 4; ++i) q[i] = on({(own[i].x - m_frame.left) / std::max(1., m_frame.wide()), (own[i].y - m_frame.top) / std::max(1., m_frame.high())});
     std::array<Point, 4> r = q;
     if (pad <= 0) return r;
     // Каждая сторона отходит наружу на поле, угол — где сошлись соседние

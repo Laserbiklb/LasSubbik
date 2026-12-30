@@ -89,7 +89,7 @@ static void work(MainWindow &w, const QString &dir) {
     p->tile("Радио")->onOver(false);
     press(p, "Церковь");
     CHECK(now().get<Clip>(a)->place == PlaceUse{Place::Church, 100, 15, 30, nullptr} && step() == "Где звучит" && box("Где звучит")->shown() == "Церковь");
-    CHECK(p->tile("Церковь")->on() && p->slider(1)->isVisible() && p->field(1)->accessibleName() == "Далеко");
+    CHECK(p->tile("Церковь")->on() && p->slider(1)->isVisible() && p->field(1)->accessibleName() == "Расстояние");
     shot(*p, "Места-церковь");
     p->field(1)->onChange(70);
     p->field(0)->onChange(80);
@@ -125,13 +125,13 @@ static void work(MainWindow &w, const QString &dir) {
     for (QWidget *x : w.findChildren<QWidget *>()) if (auto *y = dynamic_cast<VoiceWindow *>(x)) v = y;
     CHECK(v != nullptr);
     if (v) {
-        CHECK(v->setBox()->shown() == "Монстр" && v->field("Выше или ниже")->value() == -7 && !v->keepSwitch()->isChecked() && v->onSwitch()->isChecked());
+        CHECK(v->setBox()->shown() == "Монстр" && v->field("Высота")->value() == -7 && !v->keepSwitch()->isChecked() && v->onSwitch()->isChecked());
         shot(*v, "Высота-голоса");
-        v->field("Выше или ниже")->onChange(-6.5);
+        v->field("Высота")->onChange(-6.5);
         QTest::qWait(30);
         CHECK(now().get<Clip>(a)->voice.changed && now().get<Clip>(a)->voice.tune.pitch == -6.5 && v->setBox()->shown() == "Монстр, изменён" && box("Изменить голос")->shown() == "Монстр, изменён");
         undo();
-        CHECK(v->field("Выше или ниже")->value() == -7 && v->setBox()->shown() == "Монстр");
+        CHECK(v->field("Высота")->value() == -7 && v->setBox()->shown() == "Монстр");
         QTest::mouseClick(v->onSwitch(), Qt::LeftButton);
         QTest::qWait(30);
         CHECK(!now().get<Clip>(a)->voice.on && !alters(now().get<Clip>(a)->voice));
@@ -185,7 +185,7 @@ static void work(MainWindow &w, const QString &dir) {
     whole(w, "Стык");
     QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, at(5));
     QTest::qWait(40);
-    CHECK(tab.pick().what == SoundPick::Joint && tab.pick().track == a && tab.title() == "Переход места");
+    CHECK(tab.pick().what == SoundPick::Joint && tab.pick().track == a && tab.title() == "Смена места");
     { auto *l = tab.right()->findChild<QWidget *>("joint"); CHECK(l && dynamic_cast<Label *>(l) && dynamic_cast<Label *>(l)->text() == QStringLiteral("За стеной \u2192 Церковь")); }
     whole(w, "Стык-выбран");
     slide(&view, at(5.5), Qt::NoButton);

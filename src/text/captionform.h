@@ -5,6 +5,7 @@
 #include "placing.h"
 #include "sheet.h"
 #include "stack.h"
+#include <optional>
 
 namespace letters {
 
@@ -24,7 +25,11 @@ public:
     core::Spot plain(double x, double y) const;                // точка кадра — она же до растяжения и поворота
     core::Spot under(double x, double y) const;                // точка кадра — в долях рамки, где стоят точки сетки
     bool at(double x, double y, double &u, double &v) const;   // какое место листа под этой точкой; ложь — мимо листа
-    std::array<Point, 4> corners(double pad = 0) const;        // углы перспективы, раздвинутые наружу
+    std::array<Point, 4> corners(double pad = 0) const;        // углы перспективы, раздвинутые наружу; у согнутой — углы самой формы
+    std::array<core::Spot, 4> held() const;                    // те же углы до перспективы, точки раскладки
+    std::vector<std::vector<Point>> edge() const;              // край согнутой по сторонам; пусто — край прямой, хватает углов
+    std::array<core::Spot, 4> leant(double unit) const;        // насколько перспектива уже сдвинула эти углы, единицы кадра
+    std::optional<core::Json> lean(const std::array<core::Spot, 4> &by, double unit) const;      // перспектива, при которой углы сдвинуты так; пусто — лист бы вывернулся
     core::FrameBox straight(double pad = 0) const;             // рамка без сетки и перспективы
     core::FrameBox box(double pad = 0) const;                  // рамка с ручками: углы перспективы или прямоугольник вокруг изогнутой
     std::vector<Point> pins() const;                           // точки сетки, по строкам
@@ -32,6 +37,7 @@ public:
 
 private:
     void settle(const core::CueStyle &s, double unit, const core::Spot &pivot);
+    bool hugs(std::array<core::Spot, 4> &q) const;             // углы согнутой формы годятся в ручки: не сошлись и не вывернулись
     Point out(double x, double y) const;                       // растянуть и повернуть
     core::Frame m_frame;
     core::Mesh m_mesh;

@@ -2,6 +2,8 @@
 #include "home.h"
 #include "json.h"
 #include "storage.h"
+#include <thread>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 
@@ -101,6 +103,11 @@ bool dropEmpty(const fs::path &p) {
     for (const fs::path &x : all) bare = dropEmpty(x) && bare;
     return bare && fs::remove(p, ec);
 }
+bool bareTree(const fs::path &p) {
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec)) if (std::error_code e; isLink(it->path()) || !it->is_directory(e)) return false;
+    return true;
+}
 }  // namespace
 bool Leftover::dropSettings() const {
     bool ok = true;
@@ -119,7 +126,8 @@ bool Leftover::dropSettings() const {
         else if (const bool own = p == data || n == kHomeTemp || n.starts_with("settings.") || n.starts_with("fonts.json") || n.starts_with("plugins.json") || n.starts_with("moved.json"); !own) dropEmpty(p);      // чужое цело, а пустые папки не нужны
         else ok = removeTree(p) && ok;
     }
-    dropEmpty(settings);
+    // Стёртое ещё может держать антивирус: папка тогда освобождается не сразу
+    for (int i = 0; i < 60 && fs::is_directory(settings, ec) && !dropEmpty(settings) && bareTree(settings); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     return ok;
 }
 

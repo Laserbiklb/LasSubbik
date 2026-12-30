@@ -326,7 +326,7 @@ void Mixer::dry(const Lane &l, std::int64_t from, float *out, float *gain, int c
     std::fill_n(out, count * 2, 0.f);
     std::fill_n(gain, count, 0.f);
     float level[kBlock * 2];
-    std::int64_t full = INT64_MIN;                 // до сих пор уже звучит прежний кусок
+    std::int64_t full = from;                      // до сих пор уже звучит прежний кусок
     for (const Piece &p : l.pieces) {
         if (p.start >= from + count) break;
         const std::int64_t begin = std::max(from, p.start), end = std::min(from + count, p.end);
@@ -434,13 +434,10 @@ void Mixer::sum(std::int64_t from, float *out, int count) {
         m_lane.resize(std::size_t(count) * 2);
         treated(l, from, m_lane.data(), count);
         if (const auto d = m_ducks.find(t.id); d != m_ducks.end()) d->second.apply(from, m_lane.data(), count);
-        float left, right;
-        core::balanceGains(t.balance, left, right);
-        left *= float(std::max(0., t.volume));
-        right *= float(std::max(0., t.volume));
+        const float loud = float(std::max(0., t.volume));
         TrackPeak peak{t.id};
         for (int i = 0; i < count; ++i) {
-            const float a = m_lane[std::size_t(i) * 2] * left, b = m_lane[std::size_t(i) * 2 + 1] * right;
+            const float a = m_lane[std::size_t(i) * 2] * loud, b = m_lane[std::size_t(i) * 2 + 1] * loud;
             peak.left = std::max(peak.left, std::abs(a));
             peak.right = std::max(peak.right, std::abs(b));
             if (heard) { out[i * 2] += a; out[i * 2 + 1] += b; }

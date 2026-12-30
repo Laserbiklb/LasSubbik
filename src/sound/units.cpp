@@ -1,4 +1,5 @@
 #include "units.h"
+#include "level.h"
 #include "better.h"
 #include "band.h"
 #include <algorithm>
@@ -94,6 +95,12 @@ struct Gain : Base<Gain> {
     float g = 1;
     void set(const core::SoundEffect &e) override { g = float(std::pow(10., e.v[0] / 20)); }
     void process(float *p, int n) override { for (int i = 0; i < n * 2; ++i) p[i] *= g; }
+};
+
+struct Balance : Base<Balance> {
+    float left = 1, right = 1;
+    void set(const core::SoundEffect &e) override { core::balanceGains(e.v[0], left, right); }
+    void process(float *p, int n) override { for (int i = 0; i < n; ++i) { p[i * 2] *= left; p[i * 2 + 1] *= right; } }
 };
 
 // Смотрит вперёд на 240 отсчётов: усиление — среднее 241 значения, поэтому выше потолка не выходит ничего
@@ -265,6 +272,7 @@ std::unique_ptr<Unit> makeUnit(core::SoundFx t) {
     case core::SoundFx::Denoise: return std::make_unique<Denoise>();
     case core::SoundFx::Deess: return std::make_unique<Deess>();
     case core::SoundFx::Limiter: return std::make_unique<Limiter>();
+    case core::SoundFx::Balance: return std::make_unique<Balance>();
     case core::SoundFx::Better: return makeBetter();
     default: break;
     }

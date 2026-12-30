@@ -980,8 +980,8 @@ void TimelinePanel::arrange(const QPointF &p, Qt::KeyboardModifiers m) {
         w.by = flicks(p.x()) - m_from;
         const double y = p.y() - kRuler + m_scroll;
         w.row = y < 0 ? -1 : core::laneAt(m_lanes, int(y));
-        if (y >= 0 && w.row < 0) w.row = int(m_lanes.size()) - 1;
-        if (w.row >= 0) w.lower = y - m_lanes[std::size_t(w.row)].y > m_lanes[std::size_t(w.row)].h / 2.;
+        if (y >= 0 && w.row < 0) w.row = int(m_lanes.size());          // ниже всех строк — новая дорожка
+        if (w.row >= 0 && w.row < int(m_lanes.size())) w.lower = y - m_lanes[std::size_t(w.row)].y > m_lanes[std::size_t(w.row)].h / 2.;
         w.copy = m & Qt::ControlModifier;
         w.reach = reach();
         w.fine = frame > 12;

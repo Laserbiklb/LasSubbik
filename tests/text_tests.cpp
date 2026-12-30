@@ -151,6 +151,27 @@ static void forms() {
         CHECK(levelOf(q, *q.get<Cue>(a)) == Level::Cue && styleOf(q, *q.get<Cue>(far)).corners.isNull() && letters::leansEver(q, a) && !letters::leansEver(q, far));
         // Рамка перспективы — углы текста с полем
         CHECK(near_(form(q).box(0).x[1], c1[1].x) && form(q).box(8).x[1] != c1[1].x);
+        // Согнутая: ручки — на самом тексте, угол идёт за мышью, остальные стоят, изгиб цел
+        for (int shape = 1; shape < kBends; ++shape) for (const double power : {50., -40.}) {
+            Project z = p;
+            restyle(z, Level::Cue, {a}, [&](CueStyle &x) { x.bend = shape; x.bendPower = power; });
+            const letters::Form bent = form(z);
+            const auto k0 = bent.corners();
+            const auto line = bent.edge();
+            if (!line.empty()) for (std::size_t i = 0; i < 4; ++i) CHECK(near_(line[i].front().x, k0[i].x) && near_(line[i].front().y, k0[i].y) && near_(line[i].back().x, k0[(i + 1) % 4].x) && near_(line[i].back().y, k0[(i + 1) % 4].y));
+            if (shape == int(Bend::Rise)) CHECK(!line.empty() && std::hypot(k0[0].x - c0[0].x, k0[0].y - c0[0].y) > 5);
+            Project after = z;
+            for (int i = 0; i < 4; ++i) {                      // углы один за другим: второй раз — уже под перспективой
+                const auto k1 = form(after).corners();
+                const double sx = (i == 0 || i == 3 ? -9. : 9.), sy = (i < 2 ? -7. : 7.);
+                after = drag(after, {H::Lean, i}, k1[std::size_t(i)].x, k1[std::size_t(i)].y).to({k1[std::size_t(i)].x + sx, k1[std::size_t(i)].y + sy});
+                const auto k2 = form(after).corners();
+                for (int n = 0; n < 4; ++n) CHECKF(near_(k2[std::size_t(n)].x, k1[std::size_t(n)].x + (n == i ? sx : 0), .4) && near_(k2[std::size_t(n)].y, k1[std::size_t(n)].y + (n == i ? sy : 0), .4), "изгиб %d, угол %d, ручка %d", shape, i, n);
+            }
+            CHECK(form(after).leans() && form(after).bent() && styleOf(after, *after.get<Cue>(a)).bend == shape);
+            const Project far_ = drag(z, {H::Lean, 1}, k0[1].x, k0[1].y).to({k0[1].x - 3000, k0[1].y + 3000});
+            for (const auto &q1 : form(far_).corners()) CHECK(std::isfinite(q1.x) && std::abs(q1.x) < 1e5);
+        }
         // Точка кадра — в лист и обратно
         { const letters::Point m = form(q).on({.3, .6}); const Spot u = form(q).under(m.x, m.y); CHECK(near_(u.x, .3, 1e-6) && near_(u.y, .6, 1e-6)); }
         // Ровная: вбок — сосед по верхней стороне навстречу; вниз — сосед по боковой

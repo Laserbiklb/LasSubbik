@@ -645,7 +645,6 @@ static void cuePanel(const QDir &d) {
     const auto settle = [] { for (int i = 0; i < 4; ++i) QCoreApplication::processEvents(); };
     const auto look = [&] { return styleAt(p, *p.get<Cue>(c.id), time); };
     a.where = [&] { return KeyPlace{time, false}; };
-    a.bent = [] { return false; };
     a.onEdit = [&](Project q, const QString &x, const QString &) { p = std::move(q); title = x; again(); };
     const auto shot = [&](const QString &name, int high) {
         right.resize(300, high);
@@ -690,9 +689,9 @@ static void cuePanel(const QDir &d) {
     const auto type = [&](const char *name, double v) { auto *f = a.control<NumberField>(name); CHECK(f && f->isEnabled()); if (f) f->setValue(v); settle(); };
     { Project q = p; restyle(q, Level::All, {}, [](CueStyle &x) { x.outline.on = x.shadow = true; }); p = q; again(); settle(); }
     only("letters");
-    type("Растянуть вверх", 150); type("Между буквами", 7); type("Между строками", 120);
+    type("Высота букв", 150); type("Интервал букв", 7); type("Интервал строк", 120);
     CHECK(look().high == 150 && look().letters == 7 && look().lines == 120);
-    if (auto *b = a.control<Switch>("Столбиком")) { b->click(); settle(); CHECK(look().column); a.control<Switch>("Столбиком")->click(); settle(); } else CHECK(!"столбиком");
+    if (auto *b = a.control<Switch>("Текст столбиком")) { b->click(); settle(); CHECK(look().column); a.control<Switch>("Текст столбиком")->click(); settle(); } else CHECK(!"столбиком");
     shot("AllText-шрифт", 431);
     // Обводок сколько нужно: порядок меняется, ключи едут со своей, лишняя убирается
     only("fx:stroke1");
@@ -713,7 +712,7 @@ static void cuePanel(const QDir &d) {
     a.addFx("glow"); settle();
     only("fx:box"); shot("AllText-фон", 431);
     only("place");
-    type("Снизу", 200); type("Влево и вправо", -40); type("Поворот", 12);
+    type("Отступ снизу", 200); type("По горизонтали", -40); type("Поворот", 12);
     CHECK(look().offset == 200 && look().side == -40 && look().turn == 12);
     shot("AllText-место", 480);
     only("form");
@@ -843,7 +842,7 @@ static void cuePanel(const QDir &d) {
         type("Обводка 1", 13);
         CHECK(of().outline.width == 13 && look().outline.width == 13);
         only("place");
-        type("Видимость", 40);
+        type("Непрозрачность", 40);
         only("form");
         a.control<ComboBox>("Изгиб")->setCurrent(3); settle();
         CHECK(look().opacity == 40 && look().bend == 3 && of().opacity == 100 && of().bend == 3);
@@ -950,24 +949,16 @@ static void picturePanel(const QDir &d) {
     // Место: числа и ромбы самого клипа
     only("place");
     CHECK(a.control<NumberField>("Размер") && std::abs(a.control<NumberField>("Размер")->value() - 432) < .1);
-    type("Размер", 540); type("Поворот", 15); type("Влево и вправо", -260); type("Вверх и вниз", -90); type("Видимость", 80);
+    type("Размер", 540); type("Поворот", 15); type("По горизонтали", -260); type("По вертикали", -90); type("Непрозрачность", 80);
     CHECK(std::abs(placed().size - .5) < 1e-9 && placed().turn == 15 && placed().x == -260 && placed().y == -90 && std::abs(placed().opacity - .8) < 1e-9);
-    CHECK(!gem("Влево и вправо"));
+    CHECK(!gem("По горизонтали"));
     a.openSection("points", true); settle();
-    gem("Влево и вправо")->click(); settle();
-    CHECK(gem("Влево и вправо")->mark() == KeyMark::Here && gem("Вверх и вниз")->mark() == KeyMark::Here && p.get<Clip>(c.id)->keys.find("place"));
+    gem("По горизонтали")->click(); settle();
+    CHECK(gem("По горизонтали")->mark() == KeyMark::Here && gem("По вертикали")->mark() == KeyMark::Here && p.get<Clip>(c.id)->keys.find("place"));
     only("form");
-    int asked = -1;
-    bool crooked = false;
-    a.onShape = [&](bool mesh) { asked = mesh; };
-    a.bent = [&] { return crooked; };
-    a.control<Button>("Перспектива")->click();
-    CHECK(asked == 0 && !a.control<Button>("Сделать ровной")->isEnabled());
-    a.control<Button>("Изогнуть")->click();
-    CHECK(asked == 1);
-    crooked = true;
+    CHECK(!a.control<Button>("Перспектива") && !a.control<Button>("Изогнуть") && !a.control<Button>("Сделать ровной"));      // форма — в меню по правой кнопке
     a.control<ComboBox>("Изгиб")->setCurrent(1); settle();
-    CHECK(look().bend == 1 && look().bendPower == 50 && a.control<NumberField>("Сила") && a.control<Button>("Сделать ровной")->isEnabled());
+    CHECK(look().bend == 1 && look().bendPower == 50 && a.control<NumberField>("Сила"));
     type("Сила", 30);
     CHECK(look().bendPower == 30);
     shot("ProPic-место", 431);
@@ -1002,9 +993,9 @@ static void picturePanel(const QDir &d) {
     CHECK(said == "Поставьте курсор времени на выбранную картинку.");
     time = kFlicks; a.timeMoved(); settle();
     only("motion");
-    CHECK(!a.control<NumberField>("Длится")->isEnabled());
+    CHECK(!a.control<NumberField>("Длительность")->isEnabled());
     { Project q = p; restyleLook(q, {c.id}, {time}, [](CueStyle &x) { x.in = int(Enter::Up); }); p = q; again(); settle(); }
-    type("Длится", .6);
+    type("Длительность", .6);
     CHECK(std::abs(look().inMs - 600) < 1e-6);
     shot("ProPic-анимация", 431);
     only("stick");
@@ -1116,8 +1107,8 @@ static void decorPanel(const QDir &d) {
     CHECK(title == "Размер картинки" && std::abs(placementAt(*p.get<Clip>(c.id), at).size - 420. / 1080) < 1e-6);
     number("Поворот")->setValue(-15);
     CHECK(title == "Поворот картинки" && placementAt(*p.get<Clip>(c.id), at).turn == -15);
-    number("Видимость")->setValue(40);
-    CHECK(title == "Видимость картинки" && std::abs(placementAt(*p.get<Clip>(c.id), at).opacity - .4) < 1e-9);
+    number("Непрозрачность")->setValue(40);
+    CHECK(title == "Непрозрачность картинки" && std::abs(placementAt(*p.get<Clip>(c.id), at).opacity - .4) < 1e-9);
 
     // Знак и обложка закрывают панель картинки, картинка — их
     CHECK(clips.page()->isVisibleTo(&right));
@@ -1149,8 +1140,8 @@ static void decorPanel(const QDir &d) {
     CHECK(markOf(p).text == "abc" && title == "Вотермарка: текст");
     k.control<NumberField>("Размер")->setValue(48);
     CHECK(markOf(p).style.size == 48 && title == "Вотермарка: размер");
-    k.control<NumberField>("Видимость")->setValue(70);
-    CHECK(markOf(p).style.opacity == 70 && title == "Вотермарка: видимость");
+    k.control<NumberField>("Непрозрачность")->setValue(70);
+    CHECK(markOf(p).style.opacity == 70 && title == "Вотермарка: непрозрачность");
     k.control<ComboBox>("Где")->setCurrent(1); settle();
     CHECK(markOf(p).corners && title == "Вотермарка: где" && k.control<NumberField>("Каждые"));
     if (auto *n = k.control<NumberField>("Каждые")) n->setValue(25);

@@ -197,7 +197,7 @@ void ProCue::spot(QBoxLayout *v) {
 
 void ProCue::shaped(QBoxLayout *v) {
     using S = core::CueStyle;
-    QBoxLayout *b = part(v, QStringLiteral("form"), tx("look.form.more"), [this](const core::Project &p) { const auto s = in(p); return yes(s.bend || (m_picked.size() == 1 && bent && bent())); });
+    QBoxLayout *b = part(v, QStringLiteral("form"), tx("look.form.more"), [this](const core::Project &p) { const auto s = in(p); return yes(s.bend); });
     if (!b) return;
     auto *h = line(b, tx("look.bend"));
     QStringList shapes;
@@ -226,24 +226,6 @@ void ProCue::shaped(QBoxLayout *v) {
         h->addWidget(up);
         h->addStretch();
     }
-    h = line(b, tx("look.form"));
-    const auto button = [&](QHBoxLayout *to, const char *text, const char *tip, std::function<void()> run) {
-        auto *k = chip(tx(text));
-        k->setToolTip(tx(tip));
-        connect(k, &QAbstractButton::clicked, this, std::move(run));
-        to->addWidget(k);
-        return k;
-    };
-    const bool one = m_picked.size() == 1;
-    auto *corners = button(h, "look.corners", "form.corners.pull", [this] { if (onShape) onShape(false); }), *mesh = button(h, "look.mesh", "form.mesh.pull", [this] { if (onShape) onShape(true); });
-    corners->setEnabled(one);
-    mesh->setEnabled(one);
-    m_fill.push_back([this, corners, mesh] { const int now = pulling ? pulling() : 0; press(corners, now == 1); press(mesh, now == 2); corners->update(); mesh->update(); });
-    h->addStretch();
-    h = line(b, {});
-    auto *flat = button(h, "look.flat", "look.flat.tip", [this] { if (onFlat) onFlat(); });
-    h->addStretch();
-    m_fill.push_back([this, flat, one] { flat->setEnabled(one && bent && bent()); });
 }
 
 void ProCue::motion(QBoxLayout *v) {

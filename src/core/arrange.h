@@ -45,7 +45,7 @@ public:
     Move(const Project &p, const Rows &rows, const Picked &picked, const Id &grabbed, std::int64_t cursor, Names names = {});
     struct Where {
         std::int64_t by = 0;                       // на сколько уехала мышь
-        int row = 0;                               // над какой строкой; −1 — выше всех
+        int row = 0;                               // над какой строкой; −1 — выше всех, число строк и больше — ниже всех
         bool lower = false;                        // в нижней половине строки
         bool copy = false;                         // держат Ctrl
         std::int64_t reach = 0;                    // магнит: с какого расстояния, 0 — выключен

@@ -40,6 +40,7 @@ public:
     std::function<void(const core::Id &, const core::RichText &)> onLive;      // печатают: показать на видео, шага нет. Без номера — вернуть как было
     void toEdge(bool last, bool shift);                        // Home и End
     std::function<void()> onBegin;                             // правку вот-вот откроют
+    std::function<bool(const QWidget *)> keeps;                // куда можно щёлкнуть, не закрывая правку
     std::function<void()> onEditing;                           // открыли или закрыли
 
     void setSpelling(TextCheck *t) { m_spelling = t; }         // подчёркивать ошибки

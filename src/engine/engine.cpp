@@ -381,7 +381,7 @@ void Engine::draw(View &v, const PreviewScene &s) {
         if (!g.draft.line.empty()) draft(g, there, k);
         if (g.brush) brush(g, there, float(f.w) / float(g.frame.width), k);
         m_brush->SetColor(color(0x4d94ff));
-        if (g.handles) for (int i = 0; i < 4; ++i) m_d2d->DrawLine(side(i), side((i + 1) % 4), m_brush.Get(), 1.5f * k);
+        if (g.handles && !(g.corners && !g.lines.empty())) for (int i = 0; i < 4; ++i) m_d2d->DrawLine(side(i), side((i + 1) % 4), m_brush.Get(), 1.5f * k);
         if (g.handles && g.corners) for (int i = 0; i < 4; ++i) {
             const D2D1_RECT_F spot = D2D1::RectF(at(i).x - 5 * k, at(i).y - 5 * k, at(i).x + 5 * k, at(i).y + 5 * k);
             m_brush->SetColor(D2D1::ColorF(1, 1, 1));

@@ -88,7 +88,7 @@ const Project &PictureDrag::to(double x, double y, bool even) {
     m_now = m_base;
     if (m_ride.flat() || !m_base.get<Clip>(m_id)) return m_now;
     const Leaf l = leafOf(*m_base.settings(), m_place, m_shape);
-    const CueStyle s = reshaped(pictureForm(*m_base.settings(), m_place, m_look, m_shape), l.flat, m_look, m_hit, {m_from, m_ride.back({x, y}), even}, l.unit);
+    const CueStyle s = reshaped(pictureForm(*m_base.settings(), m_place, m_look, m_shape), m_look, m_hit, {m_from, m_ride.back({x, y}), even}, l.unit);
     restyleLook(m_now, {m_id}, m_at, [&](CueStyle &z) { z.corners = s.corners; z.mesh = s.mesh; });
     return m_now;
 }

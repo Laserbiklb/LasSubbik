@@ -535,6 +535,7 @@ void MainWindow::inkMenu(const QPoint &global) {
         paste.enabled = m_lookCopied.has_value();
         paste.run = [this] { pasteLook(); };
         l << MenuItem::separator() << copy << paste << MenuItem::separator();
+        if (m_timeline->picked().size() == 1) l << formItem(picture);
     }
     MenuItem film;
     film.text = tx("film.whole");

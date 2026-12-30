@@ -48,6 +48,7 @@ CueList::CueList(QWidget *parent) : QAbstractScrollArea(parent) {
         if (!m_editor || m_closing || (now && (now == m_editor || m_editor->isAncestorOf(now)))) return;
         if (!now && (QApplication::activePopupWidget() || QApplication::activeWindow() != window())) return;
         if (now && now->window() != window()) return;
+        if (now && keeps && keeps(now)) return;                // панель справа правит выделенные буквы
         finish(true);
     });
     connect(&m_rest, &QTimer::timeout, this, [this] {

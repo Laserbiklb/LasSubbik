@@ -14,8 +14,8 @@ struct Id;
 class Project;
 
 // Better — «Улучшить голос»: в списках его нет и в цепочке он не хранится, см. better.h
-enum class SoundFx { Equalizer, Compressor, Denoise, Deess, Gain, Limiter, Plugin, Better };
-inline constexpr int kSoundFx = 7;
+enum class SoundFx { Equalizer, Compressor, Denoise, Deess, Gain, Limiter, Balance, Plugin, Better };      // Balance — только у кусков
+inline constexpr int kSoundFx = 8;
 struct BetterUse;
 
 struct SoundFxSetting { const char *name; double usual, min, max; };
@@ -68,6 +68,9 @@ void setSound(SoundEffect &e, int setting, double value);      // в преде�
 enum class SoundSet { Usual, Voice, Quiet };                   // «Обычный», «Голос», «Музыка тише» (у эквалайзера — «Место голосу»)
 bool useSet(SoundEffect &e, SoundSet s);                       // ложь — для этого эффекта такого набора нет
 std::optional<SoundSet> setOf(const SoundEffect &e);           // нет — «Свои настройки»
+
+// До 2.0.4 баланс был у дорожки целиком: он переходит эффектом к каждому её куску
+void balanceToClips(Project &p);
 
 Json chainJson(const SoundChain &c);
 SoundChain parseChain(const Json &j);

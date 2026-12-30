@@ -318,7 +318,7 @@ int main(int argc, char **argv) {
             core::restyleLetters(one, cue.id, 0, 2, line, [](CueStyle &z) { z.outline.color = "#ff0000"; });
             Shot two = drawn(c, core::richOf(*one.get<core::Cue>(cue.id)), line);
             double red = 0, blue = 0, both = 0;
-            for (int i = 0; i < two.w; ++i) for (int j = 0; j < two.h; ++j) { const float *w = two.at(i, j); if (w[3] < .9f) continue; red += w[0] > .9f && w[2] < .1f; blue += w[2] > .9f && w[0] < .1f; both += w[0] > .9f && w[2] > .9f; }
+            for (int i = 0; i < two.w; ++i) for (int j = 0; j < two.h; ++j) { const float *w = two.at(i, j); if (w[3] < .9f) continue; red += w[0] > .9f && w[2] < .1f; blue += w[2] > .9f && w[0] < .1f; both += std::abs(w[0] - .5f) < .06f && std::abs(w[2] - .5f) < .06f; }
             CHECKF(red > 200 && blue > 200 && both > 200 && std::abs(red - blue) < .35 * (red + blue), "красных %.0f, синих %.0f, белых %.0f", red, blue, both);
         }
         // Всё вместе, со словом своего цвета, поворотом и перспективой

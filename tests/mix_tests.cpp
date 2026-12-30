@@ -74,6 +74,9 @@ static std::vector<float> mixed(const core::Project &p, int n, std::vector<Track
     return s;
 }
 
+// Баланс — эффект куска
+static void lean(core::Clip &c, double v) { c.sounds.clear(); if (v) { core::addSound(c.sounds, core::SoundFx::Balance); c.sounds.back().v[0] = v; } }
+
 // Два ровных звука: 0,5 слева и 0,25 справа; 0,125 и 0,125
 static void tracks() {
     std::vector<float> a, b;
@@ -86,9 +89,9 @@ static void tracks() {
     clip(p, 2, "b.wav", 0, 2);
     const auto is = [&](double l, double r, bool film = false) { const auto s = mixed(p, 1000, nullptr, film); const bool ok = close(s[1000], l) && close(s[1001], r); if (!ok) std::printf("      вышло %.4f %.4f, ждали %.4f %.4f\n", s[1000], s[1001], l, r); return ok; };
     CHECK(is(.625, .375));
-    one.balance = 40; p.put(one);
+    lean(c, 40); p.put(c);
     CHECK(is(.3 + .125, .375));
-    one.balance = -100; one.volume = 2; p.put(one);
+    lean(c, -100); p.put(c); one.volume = 2; p.put(one);
     CHECK(is(1.125, .125));                                    // громче 0 дБ внутри не обрезается
     std::vector<TrackPeak> peaks;
     two.muted = true; p.put(two);
@@ -101,7 +104,7 @@ static void tracks() {
     s.volume = .5; p.put(s);
     CHECK(is(.5625, .0625));
     s.volume = 1; p.put(s);
-    one.balance = 0; one.volume = 1; two.muted = true; p.put(one); p.put(two);
+    lean(c, 0); p.put(c); one.volume = 1; two.muted = true; p.put(one); p.put(two);
     for (const auto &[ch, l, r] : {std::tuple{core::Channels::Left, .5, .5}, {core::Channels::Right, .25, .25}, {core::Channels::Mono, .375, .375}, {core::Channels::Center, .5, .25}, {core::Channels::Both, .5, .25}}) { c.channels = ch; p.put(c); CHECK(is(l, r)); }
     c.off = true; p.put(c);
     CHECK(is(0, 0));
@@ -336,9 +339,10 @@ static void live() {
     core::Project q;
     core::Track a = track(q, 1), b = track(q, 2);
     a.volume = 3; q.put(a);
-    b.muted = true; b.balance = 50; q.put(b);
+    b.muted = true; q.put(b);
     clip(q, 1, "flat.wav", 1, 19);
-    clip(q, 2, "tone.wav", 0, 20);
+    core::Clip side = clip(q, 2, "tone.wav", 0, 20);
+    lean(side, 50); q.put(side);
     t.setProject(q);
     t.play(0);
     CHECK(until([&] { return h.on; }));
@@ -352,7 +356,7 @@ static void live() {
     CHECK(close(l.left, 1.5) && close(l.peak, 1.5) && l.tracks.size() == 2);
     CHECK(close(h.all[h.all.size() - 2], 1));
     CHECK(t.levels().left == 0);                               // спросили сразу ещё раз — нового звука не было
-    a.volume = 0; b.muted = false; b.balance = 0; q.put(a); q.put(b);
+    a.volume = 0; b.muted = false; lean(side, 0); q.put(a); q.put(b); q.put(side);
     t.setProject(q);
     run(330);
     l = t.levels();
@@ -393,8 +397,8 @@ static void speed() {
     core::Project p;
     for (int i = 1; i <= 24; ++i) {
         core::Track t = track(p, i);
-        t.balance = i * 3; p.put(t);
         core::Clip c = clip(p, i, i % 2 ? "tone.wav" : "flat.wav", 0, 20);
+        lean(c, i * 3);
         for (int k = 0; k < 40; ++k) c.levels.push_back({k * 24000, k % 2 ? -9. : 0.});
         p.put(c);
     }
@@ -416,12 +420,12 @@ static void compounds() {
     wav("two.wav", tone(4, 700, .1, .25));
     core::Project p;
     core::Track a = track(p, 1);
-    a.volume = .5; a.balance = 40; p.put(a);
+    a.volume = .5; p.put(a);
     core::Track b = track(p, 2);
     core::SoundEffect gain; { core::SoundChain x; core::addSound(x, core::SoundFx::Gain); gain = x[0]; }
     b.sounds = {gain}; p.put(b);
     core::Clip k = clip(p, 1, "one.wav", .5, 3);
-    k.fadeIn = kFlicks / 4; k.volume = .8; p.put(k);
+    k.fadeIn = kFlicks / 4; k.volume = .8; lean(k, 40); p.put(k);
     clip(p, 2, "two.wav", 1, 2);
     core::Track subs; subs.id = {1, 9}; subs.type = 2; subs.order = -5; p.put(subs);
     core::Cue q; q.id = {5, 1}; q.track = subs.id; q.start = 0; q.end = kFlicks * 4; p.put(q);

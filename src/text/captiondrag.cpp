@@ -80,28 +80,27 @@ CaptionDrag::CaptionDrag(const Project &from, const Picked &picked, const Id &cu
     if (!m_all.empty() && !(m_all[0].shown.cue->id == cue)) m_all.clear();         // взятую не потянуть
 }
 
-CueStyle reshaped(const Form &f, const Frame &flat, CueStyle s, const CaptionHit &hit, const FormPull &w, double unit) {
+CueStyle reshaped(const Form &f, CueStyle s, const CaptionHit &hit, const FormPull &w, double unit) {
     switch (hit.what) {
     case CaptionHit::Lean: {
         const Spot a = f.plain(w.from.x, w.from.y), b = f.plain(w.to.x, w.to.y);
         const double by[]{(b.x - a.x) / unit, (b.y - a.y) / unit};
-        const auto was = cornersOf(s.corners);
+        const auto was = f.bent() ? f.leant(unit) : cornersOf(s.corners);
         const std::size_t i = std::size_t(hit.corner);
         const auto put = [&](double k) {
             auto c = was;
             if (!w.even) { c[i].x += by[0] * k; c[i].y += by[1] * k; }
             else if (std::abs(by[0]) >= std::abs(by[1])) { c[i].x += by[0] * k; c[i ^ 1].x -= by[0] * k; }       // сосед по верхней или нижней стороне — навстречу
             else { c[i].y += by[1] * k; c[3 - i].y -= by[1] * k; }
-            return cornersJson(c);
+            return f.lean(c, unit);
         };
-        const auto good = [&](const Json &c) { Plane q; return c.isNull() || perspective(flat, c, unit, q); };
-        Json to_ = put(1);
-        if (!good(to_)) {                          // лист не выворачивается: угол доходит до края и стоит
+        auto to_ = put(1);
+        if (!to_) {                          // лист не выворачивается: угол доходит до края и стоит
             double lo = 0, hi = 1;
-            for (int n = 0; n < 24; ++n) { const double k = (lo + hi) / 2; (good(put(k)) ? lo : hi) = k; }
-            to_ = lo > 0 ? put(lo * .98) : s.corners;
+            for (int n = 0; n < 24; ++n) { const double k = (lo + hi) / 2; (put(k) ? lo : hi) = k; }
+            if (lo > 0) to_ = put(lo * .98);
         }
-        s.corners = to_;
+        if (to_) s.corners = *to_;
         break;
     }
     case CaptionHit::Pin: case CaptionHit::Leaf: {
@@ -193,7 +192,7 @@ CueStyle CaptionDrag::turned(const One &o, const Spot &from_, const Where &w, bo
         break;
     }
     case CaptionHit::Lean: case CaptionHit::Pin: case CaptionHit::Leaf:
-        s = reshaped(Form(o.laid, s), {o.laid.frame.left, o.laid.frame.top, o.laid.frame.right, o.laid.frame.bottom}, s, m_hit, {from_, {w.x, w.y}, w.even}, unit);
+        s = reshaped(Form(o.laid, s), s, m_hit, {from_, {w.x, w.y}, w.even}, unit);
         break;
     default: break;
     }

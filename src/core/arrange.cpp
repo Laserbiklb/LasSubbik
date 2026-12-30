@@ -192,9 +192,11 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
     };
     // Несколько сразу: за взятым едут все того же вида, и сколько дорожек было между ними, столько и останется
     const int lead = m_base.get<Track>(m_pieces[0].track)->type;
+    const bool onlySound = std::all_of(m_pieces.begin(), m_pieces.end(), [&](const Piece &x) { return isSound(m_base, x.track); });       // видео с ними не едет
+    const bool under_ = !t.own && t.row >= int(m_rows.rows.size());        // утянули ниже всех строк
     std::vector<int> same;                                 // строки этого вида
     int shift = 0;
-    if (!t.own && t.row >= 0) {
+    if (!t.own && t.row >= 0 && !under_) {
         int was = 0, to = 0;
         for (int i = 0; i < int(m_rows.rows.size()); ++i) {
             const Track &z = *m_rows.rows[std::size_t(i)]->track;
@@ -207,12 +209,13 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
     }
     // Дорожка этого вида, где свободно всем этим кускам: от строки at вниз; нет — новая под ней
     const auto roomy = [&](const std::vector<const Piece *> &who, std::int64_t by, int type, int at) {
-        for (int i = at + 1; i < int(m_rows.rows.size()); ++i) {
+        const bool sinks = type == int(TrackType::Audio) || type == lead;       // видео, что едет за взятым звуком, уходит не под свою дорожку, а над ней
+        for (int i = sinks ? at + 1 : at - 1; i >= 0 && i < int(m_rows.rows.size()); i += sinks ? 1 : -1) {
             const Track &z = *m_rows.rows[std::size_t(i)]->track;
             if (z.type == type && !z.locked && std::none_of(who.begin(), who.end(), [&](const Piece *q) { return taken(z.id, q->start + by, q->end + by, except) || crowded(z.id, q->start + by, q->end + by); })) return z.id;
         }
         planned = true;
-        fresh[type].push_back(insertTrack(out.project, m_rows, TrackType(type), at + 1, m_names));
+        fresh[type].push_back(insertTrack(out.project, m_rows, TrackType(type), sinks ? at + 1 : at, m_names));
         below.insert(fresh[type].back());
         return fresh[type].back();
     };
@@ -240,7 +243,12 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
                 to = anew(own->type, line, from, end);
                 if (main) out.line = line;
             }
-        } else if (!t.own && (m_single ? main : own->type == lead)) {
+        } else if (under_ && (!m_single || main)) {            // ниже всех: новая дорожка под последней своего вида
+            int line = 0;
+            for (int i = 0; i < int(m_rows.rows.size()); ++i) if (m_rows.rows[std::size_t(i)]->track->type == own->type) line = i + 1;
+            to = anew(own->type, line, from, end);
+            below.insert(to);
+        } else if (!t.own && !under_ && (m_single ? main : own->type == lead)) {
             const Track &over = *m_rows.rows[std::size_t(t.row)]->track;
             if (over.type == own->type) {
                 int k = 0;
@@ -283,7 +291,7 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
         }
         // Одни звуки, без видео: положили краем на соседний — перекрёстное затухание между ними, а не другая дорожка
         std::vector<Id> under;
-        if (!isNew && !w.copy && lead == int(TrackType::Audio) && taken(to, from, end, except)) {
+        if (!isNew && !w.copy && onlySound && taken(to, from, end, except)) {
             const TrackRow &row = *m_rows.rows[std::size_t(rowAt(to))];
             bool edges = true;
             for (std::size_t i = row.from(from); i < row.bars.size() && row.bars[i].start < end; ++i) {
@@ -348,7 +356,7 @@ const Arranged &Move::to(const Where &w) {
         if (place) caught = m_exact ? std::max(caught, -m_first) : onGrid(caught, false);
     }
     const bool lane = w.row >= 0 && w.row < int(m_rows.rows.size()) && !(m_rows.rows[std::size_t(w.row)]->track->id == m_pieces[0].track);
-    const bool elsewhere = w.row < 0 || lane;
+    const bool elsewhere = w.row < 0 || w.row >= int(m_rows.rows.size()) || lane;
     Arranged out;
     const auto go = [&](std::int64_t by, bool own, bool magnet, bool push = false) { return attempt({by, w.row, own, magnet ? place : std::nullopt, push}, w, out); };
     const bool good = (elsewhere && ((place && go(caught, false, true)) || go(raw, false, false) || (!w.copy && go(raw, false, false, true)))) || (place && go(caught, true, true)) || go(raw, true, false) || (!w.copy && go(raw, true, false, true));

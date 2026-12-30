@@ -131,7 +131,7 @@ static void history() {
     p.put(s);
     CHECK(!d.commit(p, "То же самое", 1) && !d.canUndo());
     for (int w = 100; w < 110; ++w) { s.width = w; Project q = d.project(); q.put(s); d.preview(q); CHECK(d.project().settings()->width == w && d.state().steps.empty()); }
-    CHECK(d.commit(d.project(), "Растянуть вширь", 2) && d.state().steps.size() == 1);  // жест — один шаг
+    CHECK(d.commit(d.project(), "Ширина букв", 2) && d.state().steps.size() == 1);  // жест — один шаг
     CHECK(d.undo() && d.project().settings()->width == 1920 && d.state().id() == 0 && d.redo() && d.project().settings()->width == 109);
     d.preview(Project());
     d.cancelPreview();
@@ -221,6 +221,24 @@ static void file() {
         CHECK(same(e.project(), g.project()));
     }
     for (const auto &x : fs::directory_iterator(dir)) CHECK(x.path() == f);  // лишних файлов рядом нет
+    {   // Баланс дорожки из прежней версии: у каждого куска эффектом, после правки и записи — не дважды
+        const fs::path old = dir / "balance.lsub";
+        State z;
+        Track lane; lane.id = Id::make(); lane.type = int(TrackType::Audio); lane.balance = -40; z.project.put(lane);
+        Clip one, two; one.id = Id::make(); two.id = Id::make(); one.track = two.track = lane.id; one.length = two.length = kFlicks; two.start = 2 * kFlicks;
+        z.project.put(one); z.project.put(two);
+        CHECK(writeProject(old, z, m) == Error::None);
+        const auto side = [](const Project &q, const Id &id) { const auto c = q.get<Clip>(id); return c && c->sounds.size() == 1 && c->sounds[0].type == SoundFx::Balance ? c->sounds[0].v[0] : 0; };
+        Loaded a = loadProject(old);
+        CHECK(a.error == Error::None && a.state.project.get<Track>(lane.id)->balance == 0 && side(a.state.project, one.id) == -40 && side(a.state.project, two.id) == -40);
+        State after = a.state;
+        Clip bare = *after.project.get<Clip>(one.id); bare.sounds.clear(); after.project.put(bare);
+        Meta next = m; next.mark = Id::make();
+        CHECK(updateProject(old, a.state, m.mark, after, next) == Error::None);
+        const Loaded b = loadProject(old);
+        CHECK(b.error == Error::None && same(b.state.project, after.project) && side(b.state.project, two.id) == -40 && b.state.project.get<Clip>(one.id)->sounds.empty());
+        std::error_code gone; fs::remove(old, gone);
+    }
     // Чужая метка — в файл пишется всё
     Meta n = m;
     n.mark = Id::make();

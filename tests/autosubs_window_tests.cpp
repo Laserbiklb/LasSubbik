@@ -239,7 +239,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir, const QString &
         setRangeEnd(p, 20 * kFlicks);
         w.workspace().edit(p, "Тихий отрезок");
         press();
-        CHECK(until([&] { return !told("В отрезке I–O речи нет.").isEmpty(); }) && idle() && cues() == 6);
+        CHECK(until([&] { return !told("В отрезке для рендера речи нет.").isEmpty(); }) && idle() && cues() == 6);
         p = now();
         clearRange(p);
         w.workspace().edit(p, "Без отрезка");
@@ -367,7 +367,7 @@ static void naming(MainWindow &w, Settings &s, const QString &models) {
         forget();
         range(37);
         item("Определить в готовых субтитрах").run();
-        CHECK(until([&] { return told("В отрезке I–O речи нет."); }) && idle() && persons(now()).empty());
+        CHECK(until([&] { return told("В отрезке для рендера речи нет."); }) && idle() && persons(now()).empty());
         silent = false;
         Project p = now();
         clearRange(p);

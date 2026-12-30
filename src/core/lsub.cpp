@@ -199,6 +199,7 @@ Loaded loadProject(const fs::path &file) {
     if (q.rc()) { r.error = mapError(q.rc()); return r; }
     if (r.state.pos > r.state.steps.size()) { r.error = Error::Broken; return r; }
     mendMark(r.state.project);
+    balanceToClips(r.state.project);
     mendInside(r.state.project);                           // 2.0.3 теряла вставленное в другой составной
     if (!r.state.steps.empty()) r.state.next = std::max(r.state.next, r.state.steps.back()->serial + 1);
     return r;
@@ -242,11 +243,21 @@ Error writeProject(const fs::path &file, const State &s, const Meta &m) {
     return e;
 }
 
+static bool laneBalance(const fs::path &file) {
+    Db db;
+    if (db.open(file, SQLITE_OPEN_READWRITE) != Error::None || !hasTable(db, Kind::Track)) return false;
+    Statement q(db, std::string("SELECT data FROM ") + kindName(Kind::Track));
+    for (Json j; q.row();) if (Json::parse(q.text(0), j) && j["balance"].toDouble() != 0) return true;
+    return false;
+}
+
 Error updateProject(const fs::path &file, const State &before, const Id &markBefore, const State &s, const Meta &m) {
     Meta old;
     const Error seen = readMeta(file, old);
     if (seen == Error::Busy) return seen;
     if (seen != Error::None || old.mark != markBefore || old.project != m.project) return writeProject(file, s, m);
+    // В файле ещё баланс дорожек: при открытии он перешёл кускам, и одной разницы мало — пишется всё
+    if (laneBalance(file)) return writeProject(file, s, m);
     Db db;
     if (const Error e = db.open(file, SQLITE_OPEN_READWRITE); e != Error::None) return e;
     int rc = db.exec(kPragmas);

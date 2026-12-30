@@ -13,7 +13,7 @@ CaptionHit captionHit(const core::FrameBox &b, double w, double h, double x, dou
 
 // Лист потянули из одного места в другое: новые углы или сетка. unit — точек кадра в единице углов
 struct FormPull { core::Spot from, to; bool even = false; };
-core::CueStyle reshaped(const Form &form, const core::Frame &flat, core::CueStyle s, const CaptionHit &hit, const FormPull &w, double unit);
+core::CueStyle reshaped(const Form &form, core::CueStyle s, const CaptionHit &hit, const FormPull &w, double unit);
 
 class CaptionDrag {
 public:

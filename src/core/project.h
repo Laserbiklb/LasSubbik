@@ -107,7 +107,7 @@ struct Track : Object {
     int height = 0;                           // 0 — обычная
     bool visible = true, locked = false, muted = false;
     bool solo = false;                        // «только эта»: лишь для прослушивания
-    int balance = 0;                          // −100 — лево, +100 — право
+    int balance = 0;                          // до 2.0.4; при открытии переходит кускам эффектом, сам не звучит
     SoundChain sounds;                        // эффекты звука дорожки
     Ducking duck;
     PlaceUse place;                           // «Где звучит», см. soundplace.h

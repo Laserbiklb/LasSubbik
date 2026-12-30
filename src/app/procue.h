@@ -11,10 +11,6 @@ class ProCue : public LookTab {
 public:
     ProCue(QWidget *page, Settings &settings, QObject *parent, const QString &key) : LookTab(page, settings, parent, key) {}
     ProCue(QWidget *page, Settings &settings, QObject *parent) : LookTab(page, settings, parent, QStringLiteral("cueOpen")) {}
-    std::function<void(bool mesh)> onShape;                    // «Углы», «Сетка»
-    std::function<void()> onFlat;                              // «Вернуть ровную»
-    std::function<int()> pulling;                              // что тянут на видео: 1 — углы, 2 — сетку
-    std::function<bool()> bent;                                // есть ли перспектива или сетка
     BindEdit onBind;
     BindBox *binding() const { return m_bind; }
     GradientPopup *gradients() const { return m_gradient; }

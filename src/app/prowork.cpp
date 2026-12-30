@@ -133,17 +133,6 @@ void MainWindow::makeCues() {
     ProCue *c = m_look;
     c->say = m_pro->say;
     c->onBind = [this](const char *title, const std::function<void(core::Project &)> &f, const char *said) { editBind(title, f, said); };
-    const auto one = [this] { return m_timeline->picked().size() == 1 ? *m_timeline->picked().begin() : core::Id(); };
-    c->onShape = [this, one](bool mesh) {
-        const Forming f = mesh ? Forming::Mesh : Forming::Corners;
-        const core::Id id = one();
-        const bool on = m_forming == f && m_formed == id;      // второе нажатие заканчивает
-        setForming(on ? core::Id() : id, on ? Forming::None : f);
-    };
-    c->bent = [this, one] { const core::Id id = one(); return id && (leans(m_workspace->project(), id) || bent(m_workspace->project(), id)); };
-    c->onFlat = [this, one] {
-        changeForm([id = one()](core::Project &p) { const bool lean = straighten(p, id, false); return straighten(p, id, true) || lean; }, "step.form.flat");
-    };
     auto *i = new ProPicture(m_pro->page(), m_settings, this);
     i->refuse = c->refuse;
     i->say = c->say;
@@ -153,10 +142,6 @@ void MainWindow::makeCues() {
     i->onDemoEnd = c->onDemoEnd;
     i->onHint = c->onHint;
     i->onBind = c->onBind;
-    i->onShape = c->onShape;
-    i->bent = c->bent;
-    c->pulling = i->pulling = [this] { return m_forming == Forming::Corners ? 1 : m_forming == Forming::Mesh ? 2 : 0; };
-    i->onFlat = c->onFlat;
     i->onReplace = [this](const core::Id &id) { replaceClip(id); };
     i->shapeOf = [this](const core::Id &media) { return shapeOf(media); };
     m_pro->pictures = i;

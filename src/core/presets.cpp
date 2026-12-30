@@ -11,7 +11,7 @@ using Names = std::vector<const char *>;
 const Names &namesOf(PresetKind k) {
     static const Names sound{"volume", "sounds", "fadeIn", "fadeOut", "fadeInShape", "fadeOutShape", "channels", "place", "voice"},
         video{"size", "turn", "x", "y", "opacity", "left", "right", "top", "bottom", "effects"},
-        picture{"size", "turn", "x", "y", "opacity", "left", "right", "top", "bottom", "effects", "look"}, track{"volume", "balance", "sounds", "place", "voice"}, text{"style"};
+        picture{"size", "turn", "x", "y", "opacity", "left", "right", "top", "bottom", "effects", "look"}, track{"volume", "sounds", "place", "voice"}, text{"style"};
     return k == PresetKind::Sound ? sound : k == PresetKind::Video ? video : k == PresetKind::Picture ? picture : k == PresetKind::Track ? track : text;
 }
 ObjectPtr objectOf(const Project &p, const Id &id) {

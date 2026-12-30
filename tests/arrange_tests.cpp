@@ -360,14 +360,53 @@ static void presets() {
     // На запертую дорожку не ставится; дорожка целиком
     { Track t = *p.get<Track>(T(5)); t.locked = true; p.put(t); }
     CHECK(!usePreset(p, {C(4)}, PresetKind::Sound, set));
-    { Track t = *p.get<Track>(T(6)); t.volume = .25; t.balance = 40; p.put(t); t = *p.get<Track>(T(5)); t.locked = false; p.put(t); }
-    CHECK(usePreset(p, {T(5)}, PresetKind::Track, presetOf(p, T(6))) && p.get<Track>(T(5))->balance == 40 && p.get<Track>(T(5))->name != p.get<Track>(T(6))->name);
+    { Track t = *p.get<Track>(T(6)); t.volume = .25; p.put(t); t = *p.get<Track>(T(5)); t.locked = false; p.put(t); }
+    CHECK(usePreset(p, {T(5)}, PresetKind::Track, presetOf(p, T(6))) && p.get<Track>(T(5))->volume == .25 && p.get<Track>(T(5))->name != p.get<Track>(T(6))->name);
     // Видео и текст
     { Clip c = *p.get<Clip>(C(1)); c.size = 2; c.x = 30; p.put(c); }
     CHECK(usePreset(p, {C(3)}, PresetKind::Video, presetOf(p, C(1))) && p.get<Clip>(C(3))->size == 2 && p.get<Clip>(C(3))->x == 30);
     Cue c = *p.get<Cue>(C(6)); CueStyle s = styleOf(p, c); s.size = 90; c.style = toJson(s); p.put(c);
     Cue d = c; d.id = C(10); d.start = sec(5); d.end = sec(6); d.style = {}; d.text = "другая"; p.put(d);
     CHECK(usePreset(p, {C(10)}, PresetKind::Text, presetOf(p, C(6))) && styleOf(p, *p.get<Cue>(C(10))).size == 90 && p.get<Cue>(C(10))->text == "другая");
+}
+
+// Тянут ниже всех строк — новая дорожка внизу, и её видно сразу; за звук с видео — видео без места уходит вверх
+static void sinking() {
+    const Project p = base();
+    const Rows rows = rowsOf(p);
+    const int n = int(rows.rows.size());
+    Move m(p, rows, {}, C(5), sec(9.08));
+    m.to(where(1, n));
+    CHECK(m.now().line < 0 && int(m.now().rows.rows.size()) == n + 1 && m.now().rows.rows.back()->bars.size() == 1 && near_(at(m.now().project, 5), 3));
+    const Project d = m.drop();
+    CHECK(rowsOf(d).rows.back()->track->type == int(TrackType::Audio) && rowsOf(d).rows.back()->bars.size() == 1 && rowsOf(d).rows.back()->bars[0].id == C(5) && clean(d));
+    {   // взяли звук видео: вниз уходит он, видео — на своём месте
+        Move a(p, rows, {}, C(2), sec(9.08));
+        a.to(where(0, n));
+        const Project q = a.drop();
+        CHECK(!on(q, 2, 5) && on(q, 1, 4) && near_(at(q, 1), 0) && rowsOf(q).rows.back()->bars[0].id == C(2) && clean(q));
+    }
+    {   // видео вниз — под свои дорожки, но над звуком
+        Move v(p, rows, {}, C(1), sec(9.08));
+        v.to(where(0, n));
+        const Rows r = rowsOf(v.drop());
+        int video = -1, sound = -1;
+        for (int i = 0; i < int(r.rows.size()); ++i) { for (const Bar &b : r.rows[std::size_t(i)]->bars) if (b.id == C(1)) video = i; if (sound < 0 && r.rows[std::size_t(i)]->track->type == int(TrackType::Audio)) sound = i; }
+        CHECK(video >= 0 && video == sound - 1 && clean(v.now().project));
+    }
+    {   // тянут за звук туда, где видео занято: перекрёстного затухания нет, видео — на дорожке выше и видно
+        Move a(p, rows, {}, C(2), sec(9.08));
+        a.to(where(8, 4));
+        const Project q = a.drop();
+        bool any = false;
+        q.each<Clip>([&](const Clip &c) { any = any || c.joinTo; });
+        CHECK(!any && near_(at(q, 2), 8) && near_(at(q, 1), 8) && !on(q, 1, 4) && clean(q));
+        const double mine = q.get<Track>(q.get<Clip>(C(1))->track)->order, was = q.get<Track>(T(4))->order;
+        CHECK(mine < was);
+        bool seen = false;
+        for (const auto &row : a.now().rows.rows) for (const Bar &b : row->bars) seen = seen || (b.id == C(1) && row->track->id == q.get<Clip>(C(1))->track);
+        CHECK(seen);
+    }
 }
 
 // Звук без видео кладут краем на соседний — перекрёстное затухание; вместе с видео — по-прежнему на другую дорожку
@@ -405,7 +444,7 @@ int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    moving(); lanes_(); copying(); trimming(); speeds(); joins_(); presets(); crossing(); chaos();
+    moving(); lanes_(); copying(); trimming(); speeds(); joins_(); presets(); sinking(); crossing(); chaos();
     std::printf("Перенос и подрезка: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

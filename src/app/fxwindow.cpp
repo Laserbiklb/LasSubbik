@@ -17,8 +17,8 @@ constexpr int kLineH = 34;
 QColor back() { return QColor(0x15, 0x15, 0x15); }
 QString keyOf(core::SoundFx t) { return QString::fromLatin1(core::soundFxKind(t).name); }
 Button *plain(const QString &t, QWidget *p) { auto *b = new Button(Button::Normal, t, {}, p); b->setFill(QColor(0x3d, 0x3d, 0x3d)); b->setPadding(11, 11); return b; }
-const char *about(core::SoundFx t) { static const char *const all[] = {"fx.about.equalizer", "fx.about.compressor", "fx.about.denoise", "fx.about.deess", "fx.about.gain", "fx.about.limiter", "fx.about.plugin"}; return all[int(t)]; }
-const char *fxName(core::SoundFx t) { static const char *const all[] = {"fx.equalizer", "fx.compressor", "fx.denoise", "fx.deess", "fx.gain", "fx.limiter", "fx.plugin"}; return all[int(t)]; }
+const char *about(core::SoundFx t) { static const char *const all[] = {"fx.about.equalizer", "fx.about.compressor", "fx.about.denoise", "fx.about.deess", "fx.about.gain", "fx.about.limiter", "fx.about.balance", "fx.about.plugin"}; return all[int(t)]; }
+const char *fxName(core::SoundFx t) { static const char *const all[] = {"fx.equalizer", "fx.compressor", "fx.denoise", "fx.deess", "fx.gain", "fx.limiter", "fx.balance", "fx.plugin"}; return all[int(t)]; }
 int wideOf(core::SoundFx t) { return t == core::SoundFx::Equalizer || t == core::SoundFx::Compressor ? 620 : t == core::SoundFx::Denoise ? 480 : t == core::SoundFx::Plugin ? 520 : 420; }
 }  // namespace
 
@@ -330,6 +330,7 @@ FxWindow::FxWindow(QWidget *owner, const core::SoundEffect &e, const QString &pl
         addLine("fx.depth", fx::EssDepth, "unit.db", .5, 1);
         break;
     case SoundFx::Gain: addLine("fx.loud", 0, "unit.db", .5, 1); break;
+    case SoundFx::Balance: addLine("fx.side", 0, nullptr, 1, 0); break;
     case SoundFx::Limiter:
         addLine("fx.ceiling", fx::Ceiling, "unit.db", .5, 1);
         addLine("fx.back", fx::LimitRelease, "unit.ms", 10, 0);
@@ -353,7 +354,7 @@ void FxWindow::addLine(const char *name, int setting, const char *unit, double s
     l.name = new Label(words, 13, 400, kGray, this);
     l.slider = new Slider(words, 0, 1000, this);
     l.field = new NumberField(words, k.usual, k.min, k.max, decimals, this);
-    l.field->setUnit(tx(unit));
+    if (unit) l.field->setUnit(tx(unit));
     l.field->setStep(step);
     l.slider->setSingleStep(log ? 10 : qBound(1, int(std::ceil(1000 * step / (k.max - k.min) + .5)), 100));
     const auto value = [k, log, decimals](int at) { const double x = log ? k.min * std::pow(k.max / k.min, at / 1000.) : k.min + (k.max - k.min) * at / 1000., d = std::pow(10., decimals); return std::round(x * d) / d; };

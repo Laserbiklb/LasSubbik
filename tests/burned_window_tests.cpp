@@ -198,7 +198,7 @@ static void work(MainWindow &w, const QString &dir, const QString &models) {
         setRangeEnd(p, 70 * kFlicks);
         w.workspace().edit(p, "Отрезок мимо");
         w.findBurned();
-        CHECK(!w.burnWindow() && told("В отрезке I–O нет видео."));
+        CHECK(!w.burnWindow() && told("В отрезке для рендера нет видео."));
     }
 }
 

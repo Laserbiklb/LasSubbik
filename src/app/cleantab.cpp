@@ -183,7 +183,6 @@ void CleanTab::setFollowing(std::optional<Following> f) {
     m_following = std::move(f);
     if (signature() != m_built) buildRight(); else fill();
 }
-void CleanTab::setPull(Pull p) { if (p != m_pull) { m_pull = p; fill(); } }
 
 void CleanTab::buildLeft() {
     const auto numbers = core::maskNumbers(m_project);
@@ -611,7 +610,6 @@ void CleanTab::keys(QBoxLayout *v) {
 }
 
 void CleanTab::corners(QBoxLayout *v) {
-    const bool one = m_masks.size() == 1;
     const auto turn = [this](const core::Project &p) -> std::optional<double> {
         std::optional<double> x;
         for (const core::Id &id : m_masks) if (const auto m = p.get<core::Mask>(id)) {
@@ -628,28 +626,6 @@ void CleanTab::corners(QBoxLayout *v) {
     if (!open) return;
     amount(b, tx("pro.turn"), {-180, 180, 1, 1, QStringLiteral("°"), {}, [](double k) { return std::round(-180 + k * 360); }}, "step.mask.turn", turn,
            [this](core::Project &p, double x) { for (const core::Id &id : m_masks) core::turnMask(p, id, x, at(), record && record()); }, 58);
-    auto *h = line(b, tx("clean.form"));
-    for (const auto &[text, pull, tip] : {std::tuple("mask.corners", Pull::Corners, "form.corners.pull"), std::tuple("mask.mesh", Pull::Mesh, "form.mesh.pull")}) {
-        auto *k = plain(tx(text));
-        k->setToolTip(tx(tip));
-        connect(k, &QAbstractButton::clicked, this, [this, pull = pull] { if (onPull) onPull(m_pull == pull ? Pull::None : pull); });
-        // У формы, найденной слежением, отдельных углов нет: на каждом кадре она своя
-        m_fill.push_back([this, k, one, pull = pull, tip = tip] {
-            const auto m = m_project.get<core::Mask>(m_main);
-            const bool own = pull == Pull::Corners && m && core::formed(*m);
-            k->setEnabled(one && !own);
-            k->setToolTip(tx(own ? "form.corners.formed" : tip));
-            press(k, m_pull == pull);
-        });
-        h->addWidget(k);
-    }
-    h->addStretch();
-    h = line(b, {});
-    auto *flat = plain(tx("form.flat"));
-    connect(flat, &QAbstractButton::clicked, this, [this] { edit("step.form.flat", [this](core::Project &p) { for (const core::Id &id : m_masks) core::straighten(p, id); }); });
-    m_fill.push_back([this, flat] { bool any = false; for (const core::Id &id : m_masks) if (const auto m = m_project.get<core::Mask>(id)) { const core::MaskLook l = core::lookOf(*m); any = any || l.corners || l.mesh.bent() || !(l.mesh == core::Mesh()); } flat->setEnabled(any); });
-    h->addWidget(flat);
-    h->addStretch();
 }
 
 void CleanTab::attached(QBoxLayout *v) {

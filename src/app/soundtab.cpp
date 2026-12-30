@@ -25,7 +25,7 @@ constexpr int kSide = 8, kIn = 10, kButtonW = 24;              // kIn — пол
 QString number(double v, int decimals) { QString s = QLocale(QLocale::Russian).toString(std::abs(v), 'f', decimals); return (v < 0 && std::round(std::abs(v) * std::pow(10, decimals)) > 0 ? QStringLiteral("−") : QString()) + s; }
 QString decibels(double db) { return tx("level.db").arg(!std::isfinite(db) ? QStringLiteral("−∞") : std::abs(db - std::round(db)) < .05 ? number(db, 0) : number(db, 1)); }
 const char *effectName(core::SoundFx t) {
-    static const char *const names[] = {"fx.equalizer", "fx.compressor", "fx.denoise", "fx.deess", "fx.gain", "fx.limiter", "fx.plugin"};
+    static const char *const names[] = {"fx.equalizer", "fx.compressor", "fx.denoise", "fx.deess", "fx.gain", "fx.limiter", "fx.balance", "fx.plugin"};
     return names[int(t)];
 }
 QString nameOf(const core::SoundEffect &e) { return e.plugin ? QString::fromStdString(e.plugin->name) : tx(effectName(e.type)); }
@@ -466,7 +466,7 @@ std::string SoundTab::signature() const {
         if (const auto c = m_project.get<core::Clip>(m_pick.clips.front())) { s += c->id.text() + c->media.text(); chain(c->sounds); if (const auto m = m_project.get<core::Media>(c->media)) if (const auto i = m_inside.find(m->path); i != m_inside.end()) s += "s" + std::to_string(i->second.names.size()); }
     } else if (m_pick.what == core::SoundPick::Track) {
         if (const auto t = m_project.get<core::Track>(m_pick.track)) {
-            s += t->id.text() + (t->locked ? "L" : "l") + (t->balance ? "b" : "-");
+            s += t->id.text() + (t->locked ? "L" : "l");
             chain(t->sounds);
             kind();
             s += core::leadOf(m_project, *t) ? "d" : "n";
@@ -848,7 +848,9 @@ void SoundTab::effects(QBoxLayout *v, const QString &key, const core::Id &owner)
     add->setEnabled(!locked);
     connect(add, &QAbstractButton::clicked, this, [this, add, change, owner] {
         QList<MenuItem> l;
-        for (int k = 0; k < int(core::SoundFx::Plugin); ++k) { MenuItem m; m.text = tx(effectName(core::SoundFx(k))); m.run = [this, change, owner, k] { int id = 0; change("step.fx.add", [&](core::SoundChain &x) { id = core::addSound(x, core::SoundFx(k)); }); if (onOpenFx) onOpenFx(owner, id); }; l << m; }
+        for (int k = 0; k < int(core::SoundFx::Plugin); ++k) {
+            if (core::SoundFx(k) == core::SoundFx::Balance && !m_project.get<core::Clip>(owner)) continue;      // сторона — у куска, а не у всей дорожки
+            MenuItem m; m.text = tx(effectName(core::SoundFx(k))); m.run = [this, change, owner, k] { int id = 0; change("step.fx.add", [&](core::SoundChain &x) { id = core::addSound(x, core::SoundFx(k)); }); if (onOpenFx) onOpenFx(owner, id); }; l << m; }
         l << MenuItem::separator();
         MenuItem plugs, again;
         plugs.text = tx("fx.plugins");
@@ -951,7 +953,6 @@ void SoundTab::trackPage(QBoxLayout *v) {
     head(v, false, track->locked);
     const auto get = [id](auto f) { return [id, f](const core::Project &p) -> std::optional<double> { const auto t = p.get<core::Track>(id); return t ? std::optional(double(f(*t))) : std::nullopt; }; };
     const auto set = [id](std::function<void(core::Track &, double)> f) { return [id, f](core::Project &p, double x) { if (const auto t = p.get<core::Track>(id)) { core::Track n = *t; f(n, x); p.put(n); } }; };
-    amount(v, tx("sound.balance"), {-100, 100, 1, 0, {}, {}, {}, false, 0.}, "step.track.balance", get([](const core::Track &t) { return t.balance; }), set([](core::Track &t, double x) { t.balance = int(x); }), 58, tx("sound.balance.tip"));
     v->addWidget(new Rule(4));
     // «Тише под речь» — у музыки; уже включено — видно у любой
     if (content() == core::SoundKind::Music || core::leadOf(m_project, *track)) {

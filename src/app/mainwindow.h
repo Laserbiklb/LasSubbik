@@ -294,6 +294,7 @@ public:
     bool m_textLane = false;                   // поле — на таймлайне, а не на видео
     CueEditor *videoText() const;             // открытая правка на видео
     void editOnVideo(const core::Id &id);
+    MenuItem formItem(const core::Id &id);
     QList<MenuItem> captionMenu(const core::Id &id);
     void setForming(const core::Id &id, Forming f);
     Forming forming() const { return m_forming; }
@@ -613,6 +614,8 @@ private:
     bool nudgeCaption(int dx, int dy, bool repeat);
     static QCursor turnCursor();
     void placeText();
+    void backToText();                                         // клавиши — снова в правку текста
+    bool m_textBack = false;
     void followTyped(const core::Project &p);                  // реплику, чей текст открыт, изменили со стороны
     core::RichText m_typedWas;                                 // какой она была в проекте
     core::Id m_typedOf;

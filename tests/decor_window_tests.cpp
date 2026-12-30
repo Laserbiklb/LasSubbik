@@ -224,8 +224,8 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         const auto here = [&] { const auto q = look().on({.5, .5}); return at(q.x, q.y); };
         const CueStyle flat = markOf(now()).style;
         w.timeline()->setPicked({});
-        CHECK(pick(here(), "Убрать перспективу", false) && pick(here(), "Убрать деформацию", false));
-        CHECK(pick(here(), "Тянуть углы"));
+        CHECK(pick(here(), "Убрать перспективу", false) && pick(here(), "Убрать изгиб", false));
+        CHECK(pick(here(), "Перспектива"));
         CHECK(w.forming() == Forming::Corners && w.formBar() && w.formBar()->isVisible() && w.formBar()->text() == "Тяните углы" && !w.formBar()->flat()->isEnabled() && w.timeline()->picked().empty());
         CHECK(grips() && grips()->corners && w.hintBar()->shown().startsWith("Тяните углы, чтобы"));
         const auto c = look().corners();
@@ -239,7 +239,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         saveWhole(w, "Оформление-знак-углы");
         drag(here(), here() + QPoint(-10, -10));               // тело переносит, режим остаётся
         CHECK(title() == "Вотермарка: место" && w.forming() == Forming::Corners && look().leans());
-        CHECK(pick(here(), "Тянуть сетку"));
+        CHECK(pick(here(), "Изогнуть"));
         CHECK(w.forming() == Forming::Mesh && grips() && grips()->pins.size() == 16 && !grips()->handles);
         const auto pins = look().pins();
         const QPoint pin = at(pins[3].x, pins[3].y);
@@ -256,12 +256,12 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         CHECK(look().pins().size() == 16);
         w.formBar()->flat()->click();
         QTest::qWait(30);
-        CHECK(title() == "Убрать деформацию" && !look().bent() && look().leans() && w.forming() == Forming::Mesh);
+        CHECK(title() == "Убрать изгиб" && !look().bent() && look().leans() && w.forming() == Forming::Mesh);
         // Курсор был в поле «Текст» — Enter всё равно заканчивает правку
         w.formBar()->done()->click();
         CHECK(w.forming() == Forming::None && !w.formBar()->isVisible());
         tab.mark()->text()->setFocus();
-        CHECK(pick(here(), "Тянуть углы") && w.forming() == Forming::Corners && !tab.mark()->text()->hasFocus());
+        CHECK(pick(here(), "Перспектива") && w.forming() == Forming::Corners && !tab.mark()->text()->hasFocus());
         { core::Key k; k.vk = VK_RETURN; CHECK(w.keyFilter().handle(k, false) && w.forming() == Forming::None); }
         CHECK(pick(here(), "Убрать перспективу") && title() == "Убрать перспективу" && !look().leans() && markOf(now()).style.size == flat.size);
         // Другая вкладка и «Из угла в угол» режим заканчивают
@@ -380,9 +380,9 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         pl.go(here, false);
         all->openSection("fx:stroke0", false);
         // Углы: ручки по углам, угол идёт за мышью, картинка ложится туда же; сетка: точка, линия с Alt, «Вернуть ровную»
-        all->openSection("form", true);
+        const auto shape = [&](const QString &text, bool run = true) { for (const MenuItem &m : w.formItem(pic).sub()) if (m.text == text) { if (run && m.enabled) m.run(); return m.enabled; } return false; };
         const auto level = *now().get<Clip>(pic);
-        all->control<Button>("Перспектива")->click();
+        CHECK(shape("Перспектива"));
         CHECK(w.forming() == Forming::Corners && until([&] { return grips() && grips()->corners; }));
         if (grips()) {
             const auto g = grips()->box;
@@ -398,7 +398,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
             QTest::qWait(150);
             saveWhole(w, "Профи-картинка-углы");
         }
-        all->control<Button>("Изогнуть")->click();
+        CHECK(shape("Изогнуть"));
         CHECK(w.forming() == Forming::Mesh && until([&] { return grips() && grips()->pins.size() == 16; }));
         if (grips() && grips()->pins.size() == 16) {
             const Spot pin = grips()->pins[5];
@@ -408,8 +408,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
             saveWhole(w, "Профи-картинка-сетка");
         }
         w.setForming({}, Forming::None);
-        CHECK(all->control<Button>("Сделать ровной")->isEnabled());
-        all->control<Button>("Сделать ровной")->click();
+        CHECK(shape("Убрать изгиб") && shape("Убрать перспективу") && !shape("Убрать изгиб", false));
         CHECK(!letters::pictureBent(now(), pic) && !letters::pictureLeans(now(), pic));
         while (!(now().get<Clip>(pic)->look.dump() == level.look.dump()) || title() != "Место картинки") { fire("undo"); if (!w.workspace().session().doc.canUndo()) break; }
         all->openSection("place", false);

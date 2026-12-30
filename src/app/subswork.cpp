@@ -121,6 +121,7 @@ void MainWindow::makeSubs() {
     m_timeline->stick = [this] { return bindMenu(); };
     m_cues->onSplit = [this](const core::Id &id, std::size_t byte) { splitCue(id, byte); };
     m_cues->onBegin = [this] { finishText(true); };
+    m_cues->keeps = [this](const QWidget *w) { return m_right->isAncestorOf(w); };
     m_cues->onEditing = [this] { showLetters(); showHint(); if (!m_cues->editor()) m_hint->flash({}, 0); };      // закрыли — сообщение о правке больше не нужно
     m_cues->onBad = [this](const QString &s) { m_hint->flash(s); };
     m_cues->menu = [this](const core::Id &id) { return cueMenu(id); };
@@ -194,6 +195,7 @@ void MainWindow::showSubs() {
     m_cues->setPicked(m_timeline->picked(), m_timeline->taken());
     if (m_look) m_look->show(p, m_timeline->picked(), m_timeline->taken());
     if (videoText() && !p.get<core::Cue>(videoText()->id())) finishText(false);      // реплику удалили
+    else if (videoText() && !m_timeline->picked().contains(videoText()->id())) finishText(true);      // выбрали другое
     if (m_look) showGrips(p);
 }
 

@@ -230,8 +230,21 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
 
     // Сетка: точка тянется, Alt+щелчок добавляет линии, Enter закрывает
     w.timeline()->setPicked(w.timeline()->unit(poly));
-    if (!button("Сетка")) push("Углы и поворот");
-    push("Сетка");
+    const auto shape = [&](const QString &text) {             // «Форма» — в меню по правой кнопке
+        const QPoint on = middle(poly);
+        if (!pl.frameMouse.menu(QPointF(on) * w.preview()->devicePixelRatioF(), w.preview()->mapToGlobal(on))) return false;
+        QTest::qWait(60);
+        Menu *m = nullptr;
+        for (auto *x : w.findChildren<Menu *>()) if (x->isVisible()) m = x;
+        if (!m) return false;
+        std::function<void()> run;
+        for (const MenuItem &i : m->items()) if (i.text == "Форма") for (const MenuItem &z : i.sub()) if (z.text == text && z.enabled) run = z.run;
+        m->close();
+        QTest::qWait(30);
+        if (run) run();
+        return bool(run);
+    };
+    CHECK(!button("Сетка") && shape("Изогнуть"));
     CHECK(w.maskPull() == CleanTab::Pull::Mesh && grips() && grips()->pins.size() == 16 && w.formBar() && w.formBar()->isVisible());
     QTest::qWait(60);
     saveWhole(w, "Чистка-сетка");
@@ -245,7 +258,7 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
         CHECK(title() == "Сетка маски: новая линия" && look(poly).mesh.cols() == 7);
     }
     CHECK(key(VK_RETURN) && w.maskPull() == CleanTab::Pull::None && !w.formBar()->isVisible());
-    push("Сделать ровной");
+    CHECK(shape("Сделать ровной"));
     CHECK(look(poly).mesh == Mesh() && title() == "Ровная форма");
     field("Поворот", 30);
     CHECK(std::abs(box(poly).turn - 30) < .01 && title() == "Поворот маски");
@@ -277,7 +290,7 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
     if (menu) {
         QStringList names;
         for (const MenuItem &i : menu->items()) if (!i.line) names << i.text;
-        CHECK(names == QStringList({"Чем закрыть", "Ехать за маской", "Прочитать текст в рамке…", "Тянуть сетку", "Дублировать", "Удалить"}));
+        CHECK(names == QStringList({"Чем закрыть", "Ехать за маской", "Прочитать текст в рамке…", "Форма", "Дублировать", "Удалить"}));
         for (const MenuItem &i : menu->items()) if (i.text == "Дублировать") { const auto run = i.run; menu->close(); run(); break; }
     }
     CHECK(masks().size() == 3 && title() == "Дублирование");

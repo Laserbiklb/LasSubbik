@@ -218,9 +218,6 @@ static void work(MainWindow &w, const QString &dir, const QString &real) {
     pl.go(kFlicks * 2, false);
     QTest::qWait(200);
     snap("Слежение-готово");
-    push("Углы и поворот");
-    CHECK(button("Углы") && !button("Углы")->isEnabled() && button("Сетка")->isEnabled());
-    push("Углы и поворот");
     if (!real.isEmpty()) return;
 
     // Другой кадр, чем у точек; назад до начала маски — ничего нового
@@ -273,7 +270,7 @@ static void hold(MainWindow &w, const QString &dir, const QString &real) {
     const auto forget = [&] { const_cast<MessageCenter &>(w.messages().center()).clear(); };
     const auto button = [&](const char *text) -> QAbstractButton * { for (auto *b : w.findChildren<QAbstractButton *>()) if (b->isVisible() && b->text() == QString::fromUtf8(text)) return b; return nullptr; };
     const auto push = [&](const char *text) { auto *b = button(text); CHECK(b && b->isEnabled()); if (b) b->click(); QTest::qWait(20); };
-    const auto way = [&]() -> ComboBox * { for (auto *c : w.findChildren<QWidget *>()) if (auto *b = dynamic_cast<ComboBox *>(c); b && b->isVisible() && b->items().contains(QStringLiteral("За плоской вещью"))) return b; return nullptr; };
+    const auto way = [&]() -> ComboBox * { for (auto *c : w.findChildren<QWidget *>()) if (auto *b = dynamic_cast<ComboBox *>(c); b && b->isVisible() && b->items().contains(QStringLiteral("За плоской поверхностью"))) return b; return nullptr; };
     const auto pick = [&](int i) { if (auto *b = way()) b->setCurrent(i); QTest::qWait(60); CHECK(way() && way()->current() == i); };
     // Углы карточки на самом деле, точки кадра
     const auto truth = [](double t) { Corners r; const double a = .3 * t, c = std::cos(a), d = std::sin(a); const Spot v[]{{-80, -60}, {80, -60}, {80, 60}, {-80, 60}}; for (std::size_t i = 0; i < 4; ++i) r[i] = {150 + 70 * t + v[i].x * c - v[i].y * d, 180 + v[i].x * d + v[i].y * c}; return r; };

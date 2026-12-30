@@ -16,6 +16,7 @@ const SoundFxKind &soundFxKind(SoundFx t) {
         {"deess", {{"hz", 6500, 3000, 12000}, {"threshold", -24, -60, 0}, {"depth", 8, 0, 24}}},
         {"gain", {{"gain", 0, -24, 24}}},
         {"limiter", {{"ceiling", -1, -12, 0}, {"release", 50, 1, 500}}},
+        {"balance", {{"balance", 0, -100, 100}}},       // −100 — слева, +100 — справа
         {"vst3", {}}};
     return all[std::clamp(int(t), 0, kSoundFx - 1)];
 }
@@ -184,6 +185,18 @@ Project withPlugin(Project p, const Id &owner, int id, std::shared_ptr<const Plu
     if (!e || e->type != SoundFx::Plugin || !use || use->cid != e->plugin->cid) return p;
     e->plugin = std::move(use);
     return withChain(std::move(p), owner, std::move(c));
+}
+
+void balanceToClips(Project &p) {
+    std::vector<Track> tracks;
+    p.each<Track>([&](const Track &t) { if (t.balance) tracks.push_back(t); });
+    for (Track &t : tracks) {
+        std::vector<Clip> clips;
+        p.each<Clip>([&](const Clip &c) { if (c.track == t.id && std::none_of(c.sounds.begin(), c.sounds.end(), [](const SoundEffect &e) { return e.type == SoundFx::Balance; })) clips.push_back(c); });
+        for (Clip &c : clips) { const int id = addSound(c.sounds, SoundFx::Balance); soundOf(c.sounds, id)->v[0] = std::clamp(t.balance, -100, 100); p.put(std::move(c)); }
+        t.balance = 0;
+        p.put(std::move(t));
+    }
 }
 
 }  // namespace core

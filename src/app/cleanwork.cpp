@@ -55,7 +55,6 @@ void MainWindow::makeClean() {
     makeFollow();
     m_clean->onCancel = [this] { setMaskDraw({}); };
     m_clean->onPen = [this](CleanTab::Pen p) { setMaskPen(p); };
-    m_clean->onPull = [this](CleanTab::Pull p) { setMaskPull(p); };
     m_clean->onTake = [this] { setMaskDraw({}); setMaskPen(CleanTab::Pen::None); m_take = Take{{}, 0, true}; m_hint->setHint(tx("mask.take.hint")); };
     m_clean->onMenu = [this](const core::Id &id, const QPoint &at) {
         m_maskMain = id;
@@ -234,7 +233,6 @@ void MainWindow::setMaskPull(CleanTab::Pull pull) {
         m_textPlace.start(40, this);
     }
     m_maskPull = pull;
-    m_clean->setPull(pull);
     if (pull == P::None) {
         if (m_formBar && m_forming == Forming::None) m_formBar->hide();
         if (!videoText() && m_forming == Forming::None) m_textPlace.stop();
@@ -612,7 +610,26 @@ void MainWindow::maskMenu(const QPoint &global, bool list) {
     all << bindMenu();
     all << MenuItem::separator();
     all << readItem();
-    item("form.mesh.pull", open && one, [this] { setMaskPull(m_maskPull == CleanTab::Pull::Mesh ? CleanTab::Pull::None : CleanTab::Pull::Mesh); }).checked = m_maskPull == CleanTab::Pull::Mesh;
+    {
+        MenuItem form;
+        form.text = tx("cue.shape");
+        form.enabled = open;
+        // У формы, найденной слежением, отдельных углов нет: на каждом кадре она своя
+        form.sub = [this, one, own = core::formed(*m), any = l.corners || !(l.mesh == core::Mesh())] {
+            QList<MenuItem> f;
+            const auto mode = [&](const char *text, CleanTab::Pull what, bool can) { MenuItem x; x.text = tx(text); x.enabled = can; x.checked = m_maskPull == what; x.run = [this, what] { setMaskPull(m_maskPull == what ? CleanTab::Pull::None : what); }; f << x; };
+            mode("form.corners.pull", CleanTab::Pull::Corners, one && !own);
+            if (own) f.last().hint = tx("form.corners.formed");
+            mode("form.mesh.pull", CleanTab::Pull::Mesh, one);
+            MenuItem flat;
+            flat.text = tx("form.flat");
+            flat.enabled = any;
+            flat.run = [this] { editMask("step.form.flat", [this](core::Project &q) { for (const core::Id &id : m_clean->masks()) core::straighten(q, id); }); };
+            f << MenuItem::separator() << flat;
+            return f;
+        };
+        all << form;
+    }
     all << MenuItem::separator();
     item("menu.duplicate", open, [this] { copyAbove(); });
     item("menu.delete", open, [this] { m_timeline->eraseMarked(); }).right = m_commands.key(QStringLiteral("delete"));

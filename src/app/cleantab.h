@@ -61,7 +61,6 @@ public:
     void setFollowing(std::optional<Following> f);
     void setDots(bool on);                                     // включены «Точки»
     void setPen(Pen p);
-    void setPull(Pull p);
     double brush() const;                                      // радиус, единицы
     const std::vector<core::Id> &masks() const { return m_masks; }     // выбранные, текущая — m_main
     const core::Id &main() const { return m_main; }
@@ -79,7 +78,6 @@ public:
     std::function<void(bool)> onDots;
     std::function<void()> onCancel;
     std::function<void(Pen)> onPen;
-    std::function<void(Pull)> onPull;
     std::function<void()> onTake;                              // «Взять с видео»
     std::function<void(const QString &)> onHint;
     std::function<void(const core::Id &, const QPoint &)> onMenu;
@@ -131,7 +129,6 @@ private:
     std::int64_t m_at = 0;
     std::optional<core::MaskForm> m_draw;
     Pen m_pen = Pen::None;
-    Pull m_pull = Pull::None;
     bool m_keyed = false, m_asking = false;
     std::string m_built;
     std::optional<Following> m_following;
