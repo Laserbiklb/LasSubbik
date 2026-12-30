@@ -20,7 +20,11 @@ foreach ($f in $list.files | Where-Object { $_.version -eq $version }) {
     "Сходится: $($f.name)"
 }
 if (-not (Test-Path "$From\LasSubbik2-Setup.exe")) { throw 'Нет установщика' }
-$page = [IO.File]::ReadAllText("$PSScriptRoot\stranica.md").Replace('{что нового}', (($list.notes -split '(?m)^# ')[1] -split "`n", 2)[1].Trim())
+# Три главные новости сразу, остальные раскрываются
+$news = @((($list.notes -split '(?m)^# ')[1] -split "`n", 2)[1].Trim() -split "`r?`n" | Where-Object { $_.Trim() })
+$short = $news[0..([Math]::Min(2, $news.Count - 1))] -join "`n"
+if ($news.Count -gt 3) { $short += "`n`n<details>`n<summary><b>Все изменения</b></summary>`n<br>`n`n" + ($news[3..($news.Count - 1)] -join "`n") + "`n</details>" }
+$page = [IO.File]::ReadAllText("$PSScriptRoot\stranica.md").Replace('{что нового}', $short)
 $site = 'https://raw.githubusercontent.com/Laserbiklb/LasSubbik/v' + $version + '/docs/stranica'      # по метке: картинки выпуска не сменятся
 $setup = "https://github.com/Laserbiklb/LasSubbik/releases/download/v$version/LasSubbik2-Setup.exe"
 $note = if ($Proba) { [IO.File]::ReadAllText("$PSScriptRoot\proba.md") } else { '' }

@@ -83,19 +83,15 @@ for s in reversed(['Windows 10 и 11', 'Бесплатно', 'На русско�
 put(im, shot(2), 90, 236, 1420, 16)
 save(im, 'shapka.png')
 
-# Карточки: кусок окна, в котором видно главное. Место — в долях снимка
-for name, n, box in [('subtitry', 6, (0, .063, .42, 1)), ('perevod', 5, (.257, .182, .743, 1)), ('chistka', 9, (0, .063, .42, 1)),
-                     ('oformlenie', 11, (0, .063, .42, 1)), ('zvuk', 13, (.6, .063, 1, 1)), ('montazh', 3, (0, .463, .4, 1))]:
+# Карточки: кусок окна, в котором видно и панель, и видео. Место и ширина — в долях снимка
+for name, n, x, y, w in [('subtitry', 2, 0, .058, .64), ('perevod', 5, .225, .185, .55), ('chistka', 10, 0, .058, .64),
+                         ('oformlenie', 11, 0, .058, .64), ('zvuk', 13, .36, .058, .64), ('montazh', 11, 0, .5, .56)]:
     p = shot(n)
-    p = p.crop((round(box[0] * p.width), round(box[1] * p.height), round(box[2] * p.width), round(box[3] * p.height)))
-    want = 800 / 520                                       # все карточки одного размера
-    if p.width / p.height > want:
-        w = round(p.height * want)
-        p = p.crop((0, 0, w, p.height))
-    else:
-        p = p.crop((0, 0, p.width, round(p.width / want)))
-    im = canvas(800, 520)
-    im.paste(p.resize(im.size, Image.LANCZOS))
+    wide = round(w * p.width)
+    high = round(wide * 528 / 960)                         # все карточки одного размера
+    left, top = round(x * p.width), min(round(y * p.height), p.height - high)
+    im = canvas(960, 528)
+    im.paste(p.crop((left, top, left + wide, top + high)).resize(im.size, Image.LANCZOS))
     save(im, f'{name}.png', 18)
 
 # Кнопка
@@ -106,7 +102,7 @@ d.line((cx * S, (cy - 24) * S, cx * S, (cy + 12) * S), fill=WHITE, width=6 * S)
 d.line([((cx - 15) * S, (cy - 2) * S), (cx * S, (cy + 13) * S), ((cx + 15) * S, (cy - 2) * S)], fill=WHITE, width=6 * S, joint='curve')
 d.line([((cx - 25) * S, (cy + 14) * S), ((cx - 25) * S, (cy + 26) * S), ((cx + 25) * S, (cy + 26) * S), ((cx + 25) * S, (cy + 14) * S)], fill=WHITE, width=6 * S, joint='curve')
 text(im, 138, 44, 'Скачать LasSubbik 2', font(34, 600), WHITE, 'lm')
-text(im, 139, 82, 'Windows 10 и 11 · 127 МБ', font(20, 400), (214, 226, 252), 'lm')
+text(im, 139, 82, 'Windows 10 и 11 · около 125 МБ', font(20, 400), (214, 226, 252), 'lm')
 save(im, 'skachat.png', 26)
 
 # Как установить: три шага. Окна Windows нарисованы схемой, а не сняты
@@ -126,7 +122,7 @@ for i, (a, b) in enumerate(steps):
         t = icon.resize((52 * S, 52 * S), Image.LANCZOS)
         im.paste(t, ((x + 88) * S, 179 * S), t)
         text(im, x + 156, 193, 'LasSubbik2-Setup.exe', font(18, 600), WHITE, 'lm')
-        text(im, x + 156, 221, '127 МБ', font(16), GREY, 'lm')
+        text(im, x + 156, 221, 'около 125 МБ', font(16), GREY, 'lm')
     if i == 1:
         d.rectangle(((x + 40) * S, 84 * S, (x + w - 40) * S, 340 * S), fill=(0, 90, 158))
         text(im, x + 64, 122, 'Windows защитила', font(23), WHITE, 'lm')
