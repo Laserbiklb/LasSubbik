@@ -27,15 +27,19 @@ private:
     bool m_kept = false;
 };
 
-// Виды перехода картинками, сторона, длительность. Выбрали — видно сразу, окошко остаётся
-class JoinPopup : public Popup {
+// Переход между двумя видео: виды картинками, сторона, длительность. Обычное окно, как у эффектов звука: стоит, пока его
+// не закроют крестиком; выбрали вид — он сразу проигрывается
+class JoinWindow : public Dialog {
 public:
-    JoinPopup(int type, int side, double seconds, double most, QWidget *parent);       // type −1 — перехода ещё нет
-    void popupAt(const QPoint &at);
+    JoinWindow(QWidget *owner, int type, int side, double seconds, double most);       // type −1 — перехода ещё нет
+    void show(int type, int side, double seconds, double most);                        // поменяли снаружи: отмена, край на таймлайне
+    using QWidget::show;
+    void setPlaying(bool on);
     NumberField *length() const { return m_length; }
+    Button *playButton() const { return m_play; }
     std::function<void(core::JoinType, std::optional<core::JoinSide>, double seconds)> onPick;
-    std::function<void(double seconds)> onLength;
-    std::function<void()> onDrop;
+    std::function<void(double seconds, bool last)> onLength;   // last ложь — ползунок ещё ведут
+    std::function<void()> onDrop, onPlay;
     void choose(int row);                                      // вид, дальше четыре стороны, последнее — убрать
     static constexpr int kSides = core::kJoins, kDrop = core::kJoins + 4;
 
@@ -47,11 +51,14 @@ protected:
     void keyPressEvent(QKeyEvent *e) override;
 
 private:
-    QRect row(int i) const;
+    QRect cell(int i) const;                                   // виды и стороны
     int at(const QPoint &p) const;
-    int m_type, m_side;
+    void fill();
+    int m_type, m_side, m_hot = -1;
+    double m_most;
+    Slider *m_slider;
     NumberField *m_length;
-    int m_hot = -1;
+    Button *m_play, *m_drop;
 };
 void drawJoin(QPainter &p, const QRectF &r, core::JoinType t);     // картинка вида 96×54
 QString joinName(core::JoinType t);

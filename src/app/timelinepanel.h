@@ -181,7 +181,7 @@ public:
     void joinMenu(const core::Id &left, const QPoint &at);
     QList<MenuItem> keyMenu(const QPointF &p);
     CurveWindow *curveWindow() const { return m_curveWindow; }
-    JoinPopup *joinPopup() const { return m_joinPopup; }
+    JoinWindow *joinWindow() const { return m_joinWindow; }
     enum class Tool { Cursor, Cut };
     void setTool(Tool t);
     Tool tool() const { return m_tool; }
@@ -402,6 +402,9 @@ private:
     std::optional<std::pair<double, double>> m_range;          // пока тянут, пределы полоски прежние
     std::unique_ptr<core::Project> m_livePiece;                // пока тянут ключ или край перехода
     QPointer<CurveWindow> m_curveWindow;
-    QPointer<JoinPopup> m_joinPopup;
+    QPointer<JoinWindow> m_joinWindow;
+    core::Id m_joinOf;                                         // чей переход в окне
+    void playJoin();
+    void refreshJoin();                                        // проект поменялся: окно показывает нынешнее или уходит
     QTimer m_ease, m_edge;                     // конец плавного перехода; прокрутка у края
 };

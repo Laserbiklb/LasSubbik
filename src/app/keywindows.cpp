@@ -217,69 +217,98 @@ void drawJoin(QPainter &p, const QRectF &r, core::JoinType t) {
     p.restore();
 }
 
-namespace { constexpr int kCellW = 100, kCellH = 80, kCells = 4, kJoinTop = 32; }
-JoinPopup::JoinPopup(int type, int side, double seconds, double most, QWidget *parent) : Popup(parent), m_type(type), m_side(side) {
+namespace { constexpr int kCellW = 86, kCellH = 68, kCells = 4, kJoinTop = Dialog::kHeader + 2, kJoinSide = 16, kJoinFoot = kJoinTop + 4 * (kCellH + 6) + 6; }
+JoinWindow::JoinWindow(QWidget *owner, int type, int side, double seconds, double most)
+    : Dialog(owner, tx("join.title"), 2 * kJoinSide + kCells * kCellW + (kCells - 1) * 6), m_type(type), m_side(side), m_most(most) {
     setAttribute(Qt::WA_DeleteOnClose);
     setMouseTracking(true);
-    setBodySize({12 + kCells * kCellW + (kCells - 1) * 6 + 12, kJoinTop + 4 * (kCellH + 6) + 40 + 1 + 5 + 28 + 5});
+    setSide(kJoinSide);
+    const int x = kMargin + kJoinSide, w = body().width() - 2 * kJoinSide, y = kMargin + kJoinFoot + 34;
+    m_slider = new Slider(tx("join.length"), 0, 1000, this);
+    m_slider->setGeometry(x + 112, y, w - 112 - 64, 28);
     m_length = new NumberField(tx("join.length"), seconds, .1, most, 2, this);
     m_length->setStep(.1);
-    m_length->setFixedSize(54, 28);
-    m_length->move(kShadow + body().width() - 12 - 54, kShadow + kJoinTop + 4 * (kCellH + 6) + 4);
-    m_length->onChange = [this](double v) { if (onLength && m_type >= 0) onLength(v); };
+    m_length->setGeometry(x + w - 54, y, 54, 28);
+    const auto value = [this](int v) { return std::round((.1 + (m_most - .1) * v / 1000.) * 100) / 100; };
+    connect(m_slider, &QSlider::valueChanged, this, [this, value](int v) { m_length->setQuiet(value(v)); if (onLength && m_type >= 0) onLength(value(v), !m_slider->isSliderDown()); });
+    connect(m_slider, &QSlider::sliderReleased, this, [this] { if (onLength && m_type >= 0) onLength(m_length->value(), true); });
+    m_length->onChange = [this](double v) { { const QSignalBlocker quiet(m_slider); m_slider->setValue(qRound(1000 * (v - .1) / qMax(.01, m_most - .1))); } if (onLength && m_type >= 0) onLength(v, true); };
+    m_play = new Button(Button::Normal, tx("join.play"), QStringLiteral("play"), this);
+    m_play->setFill(QColor(0x3d, 0x3d, 0x3d));
+    connect(m_play, &QAbstractButton::clicked, this, [this] { if (onPlay) onPlay(); });
+    m_drop = new Button(Button::Link, tx("join.drop"), {}, this);
+    connect(m_drop, &QAbstractButton::clicked, this, [this] { choose(kDrop); });
+    const int foot = y + 28 + 12;
+    m_play->setGeometry(x, foot, m_play->sizeHint().width(), 28);
+    m_drop->setGeometry(x + w - m_drop->sizeHint().width(), foot, m_drop->sizeHint().width(), 28);
+    setBodyHeight(foot + 28 + 16 - kMargin);
+    fill();
 }
-QRect JoinPopup::row(int i) const {
-    const int foot = kShadow + kJoinTop + 4 * (kCellH + 6);
-    if (i < kSides) return {kShadow + 12 + i % kCells * (kCellW + 6), kShadow + kJoinTop + i / kCells * (kCellH + 6), kCellW, kCellH};
-    if (i < kDrop) return {kShadow + 12 + 68 + (i - kSides) * 32, foot + 4, 28, 28};
-    return {kShadow + 5, foot + 40 + 6, body().width() - 10, 28};
+void JoinWindow::show(int type, int side, double seconds, double most) {
+    m_type = type;
+    m_side = side;
+    m_most = most;
+    m_length->setLimits(.1, most);
+    if (!m_slider->isSliderDown() && !m_length->hasFocus()) m_length->setQuiet(seconds);
+    fill();
 }
-int JoinPopup::at(const QPoint &p) const {
-    for (int i = 0; i <= kDrop; ++i) if (row(i).contains(p)) return (i >= kSides && i < kDrop && (m_type < 0 || !core::sided(core::JoinType(m_type)))) || (i == kDrop && m_type < 0) ? -1 : i;
+void JoinWindow::fill() {
+    if (!m_slider->isSliderDown()) { const QSignalBlocker quiet(m_slider); m_slider->setValue(qRound(1000 * (m_length->value() - .1) / qMax(.01, m_most - .1))); }
+    const bool any = m_type >= 0;
+    for (QWidget *w : std::initializer_list<QWidget *>{m_play, m_drop, m_slider, m_length}) w->setEnabled(any);
+    update();
+}
+void JoinWindow::setPlaying(bool on) {
+    m_play->setIconName(on ? QStringLiteral("stop") : QStringLiteral("play"));
+    m_play->setText(tx(on ? "one.stop" : "join.play"));
+    m_play->resize(m_play->sizeHint().width(), 28);
+}
+QRect JoinWindow::cell(int i) const {
+    if (i < kSides) return {kMargin + kJoinSide + i % kCells * (kCellW + 6), kMargin + kJoinTop + i / kCells * (kCellH + 6), kCellW, kCellH};
+    return {kMargin + kJoinSide + 112 + (i - kSides) * 32, kMargin + kJoinFoot, 28, 28};
+}
+int JoinWindow::at(const QPoint &p) const {
+    const bool side = m_type >= 0 && core::sided(core::JoinType(m_type));
+    for (int i = 0; i < kDrop; ++i) if (cell(i).contains(p)) return i < kSides || side ? i : -1;
     return -1;
 }
-void JoinPopup::paintEvent(QPaintEvent *e) {
-    Popup::paintEvent(e);
+void JoinWindow::paintEvent(QPaintEvent *e) {
+    Dialog::paintEvent(e);
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const int x = kShadow + 12, foot = kShadow + kJoinTop + 4 * (kCellH + 6);
-    theme::text(p, QRectF(x, kShadow + 5, 300, 25), Qt::AlignLeft | Qt::AlignVCenter, tx("join.title"), inter(12), QColor(kGray));
     for (int i = 0; i < core::kJoins; ++i) {
-        const QRect r = row(i);
-        round(p, r, 6, i == m_hot ? QColor(0x43, 0x43, 0x43) : QColor(0x36, 0x36, 0x36));
-        drawJoin(p, QRectF(r.x() + 5, r.y() + 5, r.width() - 10, 50), core::JoinType(i));
-        theme::text(p, QRectF(r.x(), r.y() + 56, r.width(), 22), Qt::AlignCenter, joinName(core::JoinType(i)), inter(12), QColor(i == m_type ? kWhite : kText));
+        const QRect r = cell(i);
+        round(p, r, 6, i == m_hot ? QColor(0x4b, 0x4b, 0x4b) : QColor(0x3a, 0x3a, 0x3a));
+        drawJoin(p, QRectF(r.x() + 4, r.y() + 4, r.width() - 8, 42), core::JoinType(i));
+        theme::text(p, QRectF(r.x(), r.y() + 47, r.width(), 20), Qt::AlignCenter, joinName(core::JoinType(i)), inter(11.5), QColor(i == m_type ? kWhite : kText));
         if (i == m_type) { p.setPen(QPen(QColor(kBlue), 2)); p.setBrush(Qt::NoBrush); p.drawRoundedRect(QRectF(r).adjusted(1, 1, -1, -1), 6, 6); }
     }
     // Сторона: стрелки; у вида без стороны — серые
     const bool can = m_type >= 0 && core::sided(core::JoinType(m_type));
-    theme::text(p, QRectF(x, foot, 66, 36), Qt::AlignLeft | Qt::AlignVCenter, tx("fx.side"), inter(), QColor(can ? kGray : qRgb(0x5a, 0x5a, 0x5a)));
+    const int x = kMargin + kJoinSide;
+    p.setOpacity(can ? 1 : kDisabled);
+    theme::text(p, QRectF(x, kMargin + kJoinFoot, 90, 28), Qt::AlignLeft | Qt::AlignVCenter, tx("fx.side"), inter(), QColor(kGray));
     for (int i = 0; i < 4; ++i) {
-        const QRect r = row(kSides + i);
-        round(p, r, 4, can && i == m_side ? QColor(kBlue) : can && m_hot == kSides + i ? QColor(0x43, 0x43, 0x43) : QColor(0x36, 0x36, 0x36));
+        const QRect r = cell(kSides + i);
+        round(p, r, 4, can && i == m_side ? QColor(kBlue) : can && m_hot == kSides + i ? QColor(0x4b, 0x4b, 0x4b) : QColor(0x3a, 0x3a, 0x3a));
         p.save();
         p.translate(QRectF(r).center());
         p.rotate(i == 0 ? 0 : i == 1 ? 180 : i == 2 ? 90 : -90);
-        p.setPen(QPen(can ? QColor(i == m_side ? kWhite : kText) : QColor(0x5a, 0x5a, 0x5a), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(QColor(can && i == m_side ? kWhite : kText), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawLine(QPointF(-5, 0), QPointF(5, 0));
         p.drawPolyline(QPolygonF{QPointF(1.5, -3.5), QPointF(5, 0), QPointF(1.5, 3.5)});
         p.restore();
     }
-    theme::text(p, QRectF(kShadow, foot, body().width() - 12 - 54 - 10, 36), Qt::AlignRight | Qt::AlignVCenter, tx("join.length"), inter(), QColor(kGray));
-    p.fillRect(kShadow + 5, foot + 40, body().width() - 10, 1, QColor(kPopupLine));
-    const QRect r = row(kDrop);
-    const bool on = m_hot == kDrop, any = m_type >= 0;
-    if (on) round(p, r, 4, QColor(kBlue));
-    theme::text(p, QRectF(x, r.y(), 200, r.height()), Qt::AlignLeft | Qt::AlignVCenter, tx("join.drop"), inter(), any ? QColor(on ? kWhite : kText) : QColor(0x5a, 0x5a, 0x5a));
-    if (any) theme::text(p, QRectF(r).adjusted(0, 0, -7, 0), Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("Delete"), inter(12), QColor(on ? kWhite : kGray));
+    p.setOpacity(m_type >= 0 ? 1 : kDisabled);
+    theme::text(p, QRectF(x, kMargin + kJoinFoot + 34, 110, 28), Qt::AlignLeft | Qt::AlignVCenter, tx("join.length"), inter(), QColor(kGray));
 }
-void JoinPopup::mouseMoveEvent(QMouseEvent *e) { if (const int i = at(e->position().toPoint()); i != m_hot) { m_hot = i; update(); } }
-void JoinPopup::mousePressEvent(QMouseEvent *e) {
-    if (const int i = at(e->position().toPoint()); i >= 0 && e->button() == Qt::LeftButton) return choose(i);
-    Popup::mousePressEvent(e);
+void JoinWindow::mouseMoveEvent(QMouseEvent *e) { if (const int i = at(e->position().toPoint()); i != m_hot) { m_hot = i; update(); } Dialog::mouseMoveEvent(e); }
+void JoinWindow::mousePressEvent(QMouseEvent *e) {
+    const int i = at(e->position().toPoint());
+    Dialog::mousePressEvent(e);                                // заодно записывается начатое число
+    if (i >= 0 && e->button() == Qt::LeftButton) choose(i);
 }
-void JoinPopup::choose(int i) {
-    if (m_length->isModified()) m_length->commit();
+void JoinWindow::choose(int i) {
     if (i == kDrop) {
         const auto drop = onDrop;
         close();
@@ -290,18 +319,10 @@ void JoinPopup::choose(int i) {
     const bool side = i >= kSides;
     if (side && (m_type < 0 || !core::sided(core::JoinType(m_type)))) return;
     if (side) m_side = i - kSides; else if (i != m_type) { m_type = i; m_side = int(core::usualSide(core::JoinType(i))); }
-    update();
+    fill();
     if (onPick) onPick(core::JoinType(m_type), side ? std::optional(core::JoinSide(m_side)) : std::nullopt, m_length->value());
 }
-void JoinPopup::keyPressEvent(QKeyEvent *e) {
+void JoinWindow::keyPressEvent(QKeyEvent *e) {
     if (e->key() == Qt::Key_Delete && m_type >= 0) return choose(kDrop);
-    if (e->key() == Qt::Key_Escape || e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { if (e->key() != Qt::Key_Escape && m_length->isModified()) m_length->commit(); close(); return; }
-    Popup::keyPressEvent(e);
-}
-void JoinPopup::popupAt(const QPoint &pos) {
-    const QScreen *s = QGuiApplication::screenAt(pos);
-    const QRect a = s ? s->availableGeometry() : QRect(pos, body().size());
-    placeBody({qBound(a.left(), pos.x(), qMax(a.left(), a.right() + 1 - body().width())), pos.y() + body().height() > a.bottom() ? qMax(a.top(), pos.y() - body().height()) : pos.y()});
-    show();
-    setFocus();
+    Dialog::keyPressEvent(e);
 }

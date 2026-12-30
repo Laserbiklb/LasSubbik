@@ -1306,20 +1306,24 @@ struct FakeSpell : SpellNet {
 static void joinWindow(const QDir &d) {
     using core::JoinType, core::JoinSide, core::kJoins;
     QWidget host;
-    auto *w = new JoinPopup(int(JoinType::Wipe), int(JoinSide::Left), .5, 2, &host);
+    auto *w = new JoinWindow(&host, int(JoinType::Wipe), int(JoinSide::Left), .5, 2);
     int picked = -1, side = -1, dropped = 0;
     w->onPick = [&](JoinType t, std::optional<JoinSide> s, double) { picked = int(t); side = s ? int(*s) : -1; };
     w->onDrop = [&] { ++dropped; };
     w->show();
     QCoreApplication::processEvents();
     CHECK(w->grab(w->body()).save(d.filePath("Joins.png")));
-    w->choose(JoinPopup::kSides + int(JoinSide::Up));
+    w->choose(JoinWindow::kSides + int(JoinSide::Up));
     CHECK(picked == int(JoinType::Wipe) && side == int(JoinSide::Up));
     w->choose(int(JoinType::Mosaic));
     CHECK(picked == int(JoinType::Mosaic) && side == -1 && w->isVisible());
-    w->choose(JoinPopup::kSides);                              // у мозаики стороны нет
+    w->choose(JoinWindow::kSides);                              // у мозаики стороны нет
     CHECK(picked == int(JoinType::Mosaic) && side == -1);
-    w->choose(JoinPopup::kDrop);
+    w->show(-1, 0, .5, 2);
+    CHECK(!w->playButton()->isEnabled() && !w->length()->isEnabled());       // перехода нет — проигрывать нечего
+    w->show(int(JoinType::Clock), 0, 1.2, 2);
+    CHECK(w->playButton()->isEnabled() && std::abs(w->length()->value() - 1.2) < 1e-9);
+    w->choose(JoinWindow::kDrop);
     CHECK(dropped == 1);
     QStringList names;
     for (int i = 0; i < kJoins; ++i) names << joinName(JoinType(i));

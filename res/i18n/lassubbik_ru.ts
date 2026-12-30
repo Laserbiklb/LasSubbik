@@ -2432,6 +2432,7 @@
 <message id="join.slide"><source></source><translation>Сдвиг</translation></message>
 <message id="join.wipe"><source></source><translation>Шторка</translation></message>
 <message id="join.length"><source></source><translation>Длительность, с</translation></message>
+<message id="join.play"><source></source><translation>Посмотреть</translation></message>
 <message id="join.drop"><source></source><translation>Убрать переход</translation></message>
 <message id="join.add"><source></source><translation>Добавить переход</translation></message>
 <message id="join.none"><source></source><translation>Нужны два видео встык, каждое не короче 0,2 с</translation></message>

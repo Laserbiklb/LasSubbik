@@ -480,6 +480,7 @@ void TimelinePanel::setProject(const core::Project &p, const core::Id &id) {
     m_rows = std::move(rows);
     m_project = p;
     if (m_grab == Grab::None) m_live = {};                 // показывали, пока тянули справа
+    refreshJoin();
     ++m_sets;
     m_led = std::make_shared<const std::set<core::Id>>(core::led(p));
     m_id = id;

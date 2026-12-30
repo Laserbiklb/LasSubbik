@@ -2252,8 +2252,8 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     saveWhole(w, "переход");
     t.joinMenu(left, lanes->mapToGlobal(half(2)));
     settle();
-    CHECK(t.joinPopup() != nullptr);
-    if (JoinPopup *x = t.joinPopup()) { save(*x, "переход_меню"); x->choose(3); settle(); CHECK(clip(left).joinType == 3 && x->isVisible()); x->choose(JoinPopup::kSides + 3); settle(); CHECK(clip(left).joinSide == 3); save(*x, "переход_сторона"); x->choose(9); settle(); CHECK(clip(left).joinType == 9 && clip(left).joinSide == 0); saveWhole(w, "переход_круг"); x->choose(3); settle(); x->close(); settle(); }
+    CHECK(t.joinWindow() != nullptr);
+    if (JoinWindow *x = t.joinWindow()) { save(*x, "переход_меню"); x->choose(3); settle(); CHECK(clip(left).joinType == 3 && x->isVisible() && w.player().playing()); QTest::mouseClick(w.timeline(), Qt::LeftButton, {}, {5, 5}); settle(); CHECK(t.joinWindow() == x && x->isVisible()); CHECK(until([&] { return !w.player().playing(); }, 8000)); x->choose(JoinWindow::kSides + 3); settle(); CHECK(clip(left).joinSide == 3); save(*x, "переход_сторона"); x->choose(9); settle(); CHECK(clip(left).joinType == 9 && clip(left).joinSide == 0); saveWhole(w, "переход_круг"); x->choose(3); settle(); x->close(); settle(); }
     CHECK(clip(left).joinType == 3 && title() == "Переход");
     CHECK(t.join() == left);
     w.commands().trigger("delete");

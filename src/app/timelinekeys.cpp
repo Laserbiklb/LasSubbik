@@ -509,28 +509,65 @@ QList<MenuItem> TimelinePanel::keyMenu(const QPointF &p) {
     return l;
 }
 
-void TimelinePanel::joinMenu(const core::Id &left, const QPoint &at) {
+// Окно перехода: стоит рядом, пока не закроют; выбранное сразу проигрывается
+void TimelinePanel::joinMenu(const core::Id &left, const QPoint &) {
     const auto c = m_project.get<core::Clip>(left);
     const auto next = c ? core::nextTo(m_project, *c) : nullptr;
-    const std::int64_t most = next ? core::joinLimit(m_project, *c, *next) : 0;
-    if (!most || (refuse && refuse())) return;
+    if (!next || !core::joinLimit(m_project, *c, *next) || (refuse && refuse())) return;
+    std::optional<QPoint> was;
+    if (m_joinWindow) {
+        if (m_joinOf == left) { m_joinWindow->raise(); m_joinWindow->activateWindow(); return; }
+        was = m_joinWindow->pos();
+        m_joinWindow->close();
+    }
     const bool there = bool(core::joinSpan(m_project, *c));
-    auto *w = new JoinPopup(there ? c->joinType : -1, c->joinSide, secs(there ? c->joinLength : std::min(most, core::kFlicks / 2)), secs(most), window());
-    const auto change = [this, left](const char *title, const std::function<void(core::Project &, const core::Clip &)> &f) {
+    const std::int64_t most = core::joinLimit(m_project, *c, *next);
+    auto *w = new JoinWindow(window(), there ? c->joinType : -1, c->joinSide, secs(there ? c->joinLength : std::min(most, core::kFlicks / 2)), secs(most));
+    m_joinWindow = w;
+    m_joinOf = left;
+    const auto change = [this, left](const char *title, const QString &merge, const std::function<void(core::Project &, const core::Clip &)> &f) {
         const auto now = m_project.get<core::Clip>(left);
-        if (!now) return;
+        if (!now || (refuse && refuse())) return refreshJoin();
         core::Project q = m_project;
         f(q, *now);
-        edit(std::move(q), title);
+        edit(std::move(q), title, merge);
         m_join = m_project.get<core::Clip>(left) && m_project.get<core::Clip>(left)->joinTo ? left : core::Id{};       // остаётся выбранным: Delete уберёт его
         push();
     };
     const auto flicks_ = [](double v) { return std::int64_t(std::llround(v * double(core::kFlicks))); };
-    w->onPick = [change, left, flicks_](core::JoinType t, std::optional<core::JoinSide> side, double seconds) { change("step.join", [&](core::Project &q, const core::Clip &) { core::setJoin(q, left, t, flicks_(seconds), side); }); };
-    w->onLength = [change, left, flicks_](double v) { change("step.join.length", [&](core::Project &q, const core::Clip &k) { if (k.joinTo) core::setJoin(q, left, core::JoinType(k.joinType), flicks_(v)); }); };
+    w->onPick = [this, change, left, flicks_](core::JoinType t, std::optional<core::JoinSide> side, double seconds) {
+        change("step.join", {}, [&](core::Project &q, const core::Clip &) { core::setJoin(q, left, t, flicks_(seconds), side); });
+        playJoin();
+    };
+    w->onLength = [this, change, left, flicks_](double v, bool last) {
+        if (!last) return;                                     // число уже видно; переход — когда ползунок отпустят
+        change("step.join.length", {}, [&](core::Project &q, const core::Clip &k) { if (k.joinTo) core::setJoin(q, left, core::JoinType(k.joinType), flicks_(v)); });
+    };
     w->onDrop = [this, left] { m_join = left; m_key = {}; eraseKeys(); };
-    m_joinPopup = w;
-    w->popupAt(at);
+    w->onPlay = [this] { if (m_player->playing()) m_player->stop(); else playJoin(); };
+    connect(m_player, &Player::stateChanged, w, [this, w] { w->setPlaying(m_player->playing()); });
+    // Поверх правой панели: видео остаётся на виду
+    if (was) { w->show(); w->move(*was); } else w->openAt({qMax(8, window()->width() - w->body().width() - 8), 48}, false, false);
+    if (there) playJoin();
+}
+
+void TimelinePanel::playJoin() {
+    const auto c = m_project.get<core::Clip>(m_joinOf);
+    const core::JoinSpan s = c ? core::joinSpan(m_project, *c) : core::JoinSpan{};
+    if (!s) return;
+    const core::Grid g(m_project);
+    const std::int64_t a = g.time(s.from), b = g.time(s.from + s.count), around = core::kFlicks * 6 / 10;
+    m_player->playPart(a - around, b + around, s.right->start);
+}
+
+void TimelinePanel::refreshJoin() {
+    if (!m_joinWindow) return;
+    const auto c = m_project.get<core::Clip>(m_joinOf);
+    const auto next = c ? core::nextTo(m_project, *c) : nullptr;
+    const std::int64_t most = next ? core::joinLimit(m_project, *c, *next) : 0;
+    if (!most) { m_joinWindow->close(); return; }              // видео больше не встык
+    const bool there = bool(core::joinSpan(m_project, *c));
+    m_joinWindow->show(there ? c->joinType : -1, c->joinSide, secs(there ? c->joinLength : std::min(most, core::kFlicks / 2)), secs(most));
 }
 
 // «Переход…» в меню видео: у ближнего стыка этого клипа

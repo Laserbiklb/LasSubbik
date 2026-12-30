@@ -32,6 +32,7 @@ public:
     core::Grid grid() const { return m_grid; }
 
     void toggle(bool here);                            // пробел и кнопка; here — Enter: пауза на месте
+    void playPart(std::int64_t from, std::int64_t to, std::int64_t back);              // сыграть этот кусок один раз и встать на back
     void pause();                                      // остановить на месте
     void stop();                                       // как второй пробел
     void step(int direction, int vk = 0);              // vk держат — быстрый проход
@@ -151,6 +152,7 @@ private:
     static constexpr std::int64_t kFarthest = 24 * 3600 * core::kFlicks;      // дальше суток курсор не уводят
     std::int64_t m_cursor = 0, m_back = 0, m_end = 0;
     bool m_showing = false;                        // идёт показ того, что ещё не правка
+    std::int64_t m_until = INT64_MAX;                  // играется кусок: где остановиться
     bool m_playing = false, m_return = true, m_recording = false;
     const std::shared_ptr<std::atomic<bool>> m_busy = std::make_shared<std::atomic<bool>>(false);    // играет: тяжёлое в стороне ждёт
     bool m_grab = false, m_resume = false;             // курсор держат мышью; до этого играло

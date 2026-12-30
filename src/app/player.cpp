@@ -258,6 +258,7 @@ void Player::halt() {
     m_transport->stop();
     m_tick.stop();
     m_playing = false;
+    m_until = INT64_MAX;
     m_view->setRunning(false);
 }
 
@@ -271,6 +272,19 @@ void Player::toggle(bool here) {
     m_playing = true;
     // Стоит в конце — с начала
     start(m_cursor >= m_end ? 0 : m_cursor);
+    emit stateChanged();
+}
+
+void Player::playPart(std::int64_t from, std::int64_t to, std::int64_t back) {
+    if (m_recording || empty() || m_grab) return;
+    if (m_playing) halt();
+    m_hold.stop();
+    m_return = true;
+    m_back = std::clamp<std::int64_t>(back, 0, m_end);
+    m_cursor = m_back;
+    m_playing = true;
+    start(std::clamp<std::int64_t>(from, 0, m_end));
+    m_until = std::min(to, m_end);
     emit stateChanged();
 }
 
@@ -292,7 +306,7 @@ void Player::stop() {
 }
 
 void Player::tick() {
-    if (!m_recording && m_transport->now() >= m_end) {
+    if (!m_recording && m_transport->now() >= std::min(m_end, m_until)) {
         halt();
         place(m_return ? m_back : m_end, false, false, true);
         emit stateChanged();
@@ -321,6 +335,7 @@ void Player::go(std::int64_t to, bool sound) {
     if (empty() || m_grab) return;
     m_hold.stop();
     if (!m_playing) { place(to, false, false, true); if (sound) m_transport->scrub(m_cursor); return; }
+    m_until = INT64_MAX;                               // перемотали — дальше играет как обычно
     m_cursor = m_back = std::clamp<std::int64_t>(m_grid.snap(to), 0, m_end);
     start(m_cursor);
     emit moved();
