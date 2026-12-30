@@ -34,7 +34,7 @@ std::optional<Cross> crossOf(const Project &p, const Clip &a) {
     if (!b || !meet(p, a, *b)) return {};
     const std::int64_t n = std::min({a.joinLength, a.length, b->length, kMost}) / (2 * kSample) * (2 * kSample);
     if (n < kLeast) return {};
-    return Cross{a.id, b->id, b->start, n};
+    return Cross{a.id, b->id, b->start, n, a.joinType == kHush};
 }
 std::shared_ptr<const Clip> touching(const Project &p, const Clip &c, bool out) {
     Id r;
@@ -47,18 +47,19 @@ std::optional<Cross> crossAt(const Project &p, const Clip &c, bool out) {
     if (sound(p, c)) p.each<Clip>([&](const Clip &o) { if (o.joinTo == c.id && !r) r = crossOf(p, o); });
     return r;
 }
-std::int64_t crossRoom(const Project &p, const Clip &a, const Clip &b) { return std::min({2 * spare(p, a, true), 2 * spare(p, b, false), a.length, b.length, kMost}); }
+std::int64_t crossRoom(const Project &p, const Clip &a, const Clip &b, bool hush) { return hush ? std::min({a.length, b.length, kMost}) : std::min({2 * spare(p, a, true), 2 * spare(p, b, false), a.length, b.length, kMost}); }
 
-bool setCross(Project &p, const Id &left, std::int64_t length) {
+bool setCross(Project &p, const Id &left, std::int64_t length, std::optional<bool> want) {
     const auto a = p.get<Clip>(left);
     const auto t = a ? p.get<Track>(a->track) : nullptr;
     const auto b = a ? touching(p, *a, true) : nullptr;
     if (!b || !t || t->locked) return false;
-    const std::int64_t room = crossRoom(p, *a, *b);
+    const bool hush = want.value_or(a->joinTo == b->id && a->joinType == kHush);
+    const std::int64_t room = crossRoom(p, *a, *b, hush);
     if (room < kLeast) return false;
     Clip x = *a, y = *b;
     x.joinTo = b->id;
-    x.joinType = 0;
+    x.joinType = hush ? kHush : 0;
     x.joinLength = std::clamp(length, kLeast, room);
     newFades(x, false, true);                      // свой переход у этого края больше не нужен
     newFades(y, true, false);
@@ -96,9 +97,8 @@ std::map<Id, std::shared_ptr<const Clip>> heardWider(const Project &p) {
     const auto of = [&](const Id &id) -> Clip & { auto &c = all[id]; if (!c) c = std::make_shared<Clip>(*p.get<Clip>(id)); return *c; };
     for (const Cross &x : joins) {
         Clip &a = of(x.left), &b = of(x.right);
-        grow(a, 0, x.length / 2);
-        grow(b, x.length / 2, 0);
-        a.fadeOut = b.fadeIn = x.length;
+        if (!x.hush) { grow(a, 0, x.length / 2); grow(b, x.length / 2, 0); }
+        a.fadeOut = b.fadeIn = x.hush ? x.length / 2 : x.length;
         a.fadeOutShape = b.fadeInShape = Fade::Smooth;             // по мощности: вместе — ровная громкость
     }
     return {all.begin(), all.end()};

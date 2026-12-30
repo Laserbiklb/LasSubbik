@@ -1,4 +1,5 @@
 #include "timelineart.h"
+#include "cross.h"
 #include "level.h"
 #include "levelgrip.h"
 #include "person.h"
@@ -419,6 +420,12 @@ static std::int64_t crossWith(const core::TrackRow &row, const core::Bar &b, boo
     return c.joinTo && c.joinTo == z.id ? c.joinLength : 0;
 }
 
+static bool crossHush(const core::TrackRow &row, const core::Bar &b, bool out) {
+    if (!crossWith(row, b, out)) return false;
+    const core::Bar &a = out ? b : *(&b - 1);
+    return static_cast<const core::Clip &>(*a.what).joinType == core::kHush;
+}
+
 void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitmap1 *bitmap, int width, int height, const TimelineScene &s, double at) {
     const double k = s.scale, wide_ = width / k;
     const core::TimeView v = s.seen(at, wide_);
@@ -436,7 +443,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
     std::vector<Note> notes;
     struct Outline { float x, y, w, h, radius; bool ghost, chosen; const std::string *badge; };
     std::vector<Outline> outlines;
-    struct Level { const core::Clip *clip; core::ClipBox box; float alpha; bool hover; std::int64_t before, after; };      // before и after — перекрёстное затухание с соседом слева и справа
+    struct Level { const core::Clip *clip; core::ClipBox box; float alpha; bool hover; std::int64_t before, after; bool hushIn = false, hushOut = false; };      // before и after — перекрёстное затухание с соседом слева и справа
     std::vector<Level> levels;
     m_quads.clear();
     m_tiles.clear();
@@ -511,7 +518,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
                 else if (b.look == core::Look::Video || b.look == core::Look::Image) pictures(t, *s.strips, b, q.rect, x, end, dots, float(alpha), q.radius, width);
             }
             if (sound && !lost && b.kind == core::Kind::Clip && bottom - top >= core::kLineHeight * k && end - x > 3 * k)
-                levels.push_back({static_cast<const core::Clip *>(b.what.get()), {x, top, end - x, bottom - top}, float(mute ? .5 * alpha : alpha), b.id == s.hover && !row.track->locked, crossWith(row, b, false), crossWith(row, b, true)});
+                levels.push_back({static_cast<const core::Clip *>(b.what.get()), {x, top, end - x, bottom - top}, float(mute ? .5 * alpha : alpha), b.id == s.hover && !row.track->locked, crossWith(row, b, false), crossWith(row, b, true), crossHush(row, b, false), crossHush(row, b, true)});
             if (b.look != core::Look::Voice && b.look != core::Look::Music && b.look != core::Look::Record && end - std::max(x, 0.) > 22 * k && bottom - top >= 14 * k)
                 labels.push_back({&b, float(x), float(top), float(end - x), float(bottom - top), float(alpha), row.track->locked, lost});
             else if ((lost || b.off || groupOf(b)) && end - std::max(x, 0.) > 22 * k && bottom - top >= 14 * k) {
@@ -643,7 +650,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
                 D2D1_POINT_2F was{};
                 for (int i = 0; i <= n; ++i) {
                     const double x = a + (z - a) * i / n, part = (out ? x - a : x - a + half) / (2 * half);
-                    const D2D1_POINT_2F now = D2D1::Point2F(float(x), float(b.y + b.h * (1 - core::fadeGain(down ? 1 - part : part, core::Fade::Smooth))));
+                    const D2D1_POINT_2F now = D2D1::Point2F(float(x), float(b.y + b.h * (1 - core::fadeGain((out ? l.hushOut : l.hushIn) ? (down ? 1 - 2 * part : 2 * part - 1) : down ? 1 - part : part, core::Fade::Smooth))));
                     if (i) d->DrawLine(was, now, t.brush, float(1.5 * k));
                     was = now;
                 }
@@ -781,17 +788,11 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         const double middle = dot(j.edge), x0 = std::min(dot(j.from), middle - 12 * k), x1 = std::max(dot(j.to), middle + 12 * k), top = laneTop(j.row) + k, bottom = top + (s.lanes[std::size_t(j.row)].h - 2) * k;
         if (x1 < 0 || x0 > width || bottom <= ruler || top >= height) continue;
         const D2D1_RECT_F r = D2D1::RectF(float(x0), float(top), float(x1), float(bottom));
-        color(0x5b7288);
+        // Кадры под блоком видны: он только притемняет, черта — сколько уже нового
+        color(0x101820, .45f);
         d->FillRoundedRectangle(D2D1::RoundedRect(r, float(4 * k), float(4 * k)), t.brush);
-        Com<ID2D1PathGeometry> g;
-        Com<ID2D1GeometrySink> sink;
-        if (SUCCEEDED(t.shapes->CreatePathGeometry(g.GetAddressOf())) && SUCCEEDED(g->Open(sink.GetAddressOf()))) {
-            sink->BeginFigure(D2D1::Point2F(r.left + float(2 * k), r.top + float(2 * k)), D2D1_FIGURE_BEGIN_FILLED);
-            sink->AddLine(D2D1::Point2F(r.right - float(2 * k), r.top + float(2 * k)));
-            sink->AddLine(D2D1::Point2F(r.left + float(2 * k), r.bottom - float(2 * k)));
-            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-            if (SUCCEEDED(sink->Close())) { color(0xcfd8e2); d->FillGeometry(g.Get(), t.brush); }
-        }
+        color(0xffffff, .8f);
+        d->DrawLine(D2D1::Point2F(r.left + float(3 * k), r.bottom - float(3 * k)), D2D1::Point2F(r.right - float(3 * k), r.top + float(3 * k)), t.brush, float(1.5 * k));
         const auto hatch = [&](double a, double b) {       // здесь кадр стоит
             a = std::max(a, x0); b = std::min(b, x1);
             if (b - a < 2 * k) return;
@@ -803,8 +804,24 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         };
         if (j.stillLeft > 0) hatch(dot(j.to - j.stillLeft), dot(j.to));
         if (j.stillRight > 0) hatch(dot(j.from), dot(j.from + j.stillRight));
-        color(j.picked ? 0x4d94ff : 0x1b1b1b);
-        d->DrawRoundedRectangle(D2D1::RoundedRect(r, float(4 * k), float(4 * k)), t.brush, float((j.picked ? 2 : 1) * k));
+        {   // рамка внутри края
+            const float in = float((j.picked ? 1 : .5) * k);
+            color(j.picked ? 0x4d94ff : 0xdfe7f0);
+            d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + in, r.top + in, r.right - in, r.bottom - in), float(4 * k), float(4 * k)), t.brush, float((j.picked ? 2 : 1) * k));
+        }
+        // Значок и имя; тесно — один значок. Начало ушло за край окна — имя остаётся на виду
+        const double seen = std::max(x0, 0.), room = std::min(x1, double(width)) - seen, high = std::min(18 * k, bottom - top - 6 * k);
+        if (high < 12 * k || room < 22 * k) continue;
+        const Text *name = t.fonts && !j.name.empty() ? &text(t, j.name, 11.5 * k, false) : nullptr;
+        if (name && room < name->width + 38 * k) name = nullptr;
+        const double wide = 19 * k + (name ? name->width + 7 * k : 0), left = name ? seen + 5 * k : seen + (room - wide) / 2, up = std::round(top + (bottom - top < 30 * k ? (bottom - top - high) / 2 : 5 * k));
+        color(0x1b1b1b, .85f);
+        d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(float(left), float(up), float(left + wide), float(up + high)), float(4 * k), float(4 * k)), t.brush);
+        color(0xffffff);
+        const double ix = left + 4.5 * k, iy = up + high / 2 - 4 * k;
+        d->DrawRectangle(D2D1::RectF(float(ix), float(iy), float(ix + 10 * k), float(iy + 8 * k)), t.brush, float(1.2 * k));
+        d->DrawLine(D2D1::Point2F(float(ix), float(iy + 8 * k)), D2D1::Point2F(float(ix + 10 * k), float(iy)), t.brush, float(1.2 * k));
+        if (name) d->DrawTextLayout(D2D1::Point2F(float(std::round(left + 19 * k)), float(std::round(up + (high - name->height) / 2))), name->layout.Get(), t.brush);
     } };
     joins(false);
     // «Стереть», «Хорошо»: внизу маски — что уже посчитано

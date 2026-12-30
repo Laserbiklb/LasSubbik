@@ -1282,7 +1282,7 @@ static void loudness(MainWindow &w, Settings &s) {
     // Переход: у края — сразу форма; блок тянут за внутренний край, мышь там своя
     {
         const auto fade = [&](double x) { const MenuItem m = find(t.menuAt({x, box.y + box.h / 2}), "Переход"); return m.sub ? m.sub() : QList<MenuItem>(); };
-        CHECK(fade(12).size() == 6 && find(fade(12), "Плавно").run && !find(fade(12), "Убрать переход").enabled && fade(200).size() == 2);
+        CHECK(fade(12).size() == 9 && find(fade(12), "Плавно").run && !find(fade(12), "Убрать переход").enabled && fade(200).size() == 2);
         if (find(fade(12), "Ровно").run) find(fade(12), "Ровно").run();
         CHECK(clip().fadeInShape == core::Fade::Even && clip().fadeIn == core::kFlicks && title() == "Нарастание звука" && find(fade(12), "Ровно").checked);
         const double corner = core::cornerX(clip(), box, false), high = box.y + box.h / 2;
@@ -1484,7 +1484,7 @@ static void soundTab(MainWindow &w, Settings &) {
     for (int i = 0; i < int(t.rows().rows.size()); ++i) if (t.rows().rows[std::size_t(i)]->track->id == track) { const core::Lane z = t.lanes()[std::size_t(i)]; QTest::mouseClick(t.view(), Qt::LeftButton, {}, QPoint(200, 24 + z.y + z.h - 4)); }
     settle();
     CHECK(a.pick().what == core::SoundPick::Clips && a.title() == "видео.mp4");
-    a.openSection("channels", true);
+    a.openSection("clipFx", true);
     settle();
     saveWhole(w, "звук_клип");
     auto *volume = a.control<NumberField>("Громкость");
@@ -1492,13 +1492,20 @@ static void soundTab(MainWindow &w, Settings &) {
     if (volume) { volume->setValue(-6.5); settle(); }
     CHECK(std::abs(core::decibels(now().get<core::Clip>(id)->volume) + 6.5) < 1e-6 && title() == "Громкость клипа" && a.control<NumberField>("Громкость")->text() == "−6,5 дБ");
     CHECK(!a.control<NumberField>("Вход"));                  // плавное начало и конец — на таймлайне
-    if (auto *b = a.control<ComboBox>("Слышно")) { CHECK(b->items().size() == 4 && b->shown() == "Оба канала"); b->setCurrent(1); settle(); }
-    CHECK(now().get<core::Clip>(id)->channels == core::Channels::Left && title() == "Левый и правый звук");
+    // Одно ухо — из «Добавить эффект»: сначала левая половина, дальше выбором
+    CHECK(!a.control<ComboBox>("Взять"));
+    if (auto *b = a.control<Button>("Добавить эффект")) {
+        b->click(); settle();
+        for (Menu *m : w.findChildren<Menu *>()) if (m->isVisible()) { for (const MenuItem &x : m->items()) if (x.text == "Звук только в одном ухе" && x.enabled) { const auto run = x.run; m->close(); run(); break; } break; }
+        settle();
+    } else CHECK(false);
+    if (auto *b = a.control<ComboBox>("Взять")) { CHECK(b->items().size() == 3 && b->shown() == "Левую половину"); } else CHECK(false);
+    CHECK(now().get<core::Clip>(id)->channels == core::Channels::Left && title() == "Звук только в одном ухе");
     if (auto *x = a.control<Button>("Выключить кусок")) { x->click(); settle(); }
     CHECK(now().get<core::Clip>(id)->off);
     saveWhole(w, "звук_клип_выключен");
     settle();
-    CHECK(a.control<ComboBox>("Слышно"));      // выбран левый канал — видно
+    CHECK(a.control<ComboBox>("Взять"));
     while (doc.state().pos > steps) w.commands().trigger("undo");
     settle();
     CHECK(!now().get<core::Clip>(id)->off && a.control<NumberField>("Громкость")->text() == "0 дБ");
@@ -2245,7 +2252,7 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     t.joinMenu(left, lanes->mapToGlobal(half(2)));
     settle();
     CHECK(t.joinPopup() != nullptr);
-    if (JoinPopup *x = t.joinPopup()) { save(*x, "переход_меню"); x->choose(3); settle(); }
+    if (JoinPopup *x = t.joinPopup()) { save(*x, "переход_меню"); x->choose(3); settle(); CHECK(clip(left).joinType == 3 && x->isVisible()); x->choose(JoinPopup::kSides + 3); settle(); CHECK(clip(left).joinSide == 3); save(*x, "переход_сторона"); x->choose(9); settle(); CHECK(clip(left).joinType == 9 && clip(left).joinSide == 0); saveWhole(w, "переход_круг"); x->choose(3); settle(); x->close(); settle(); }
     CHECK(clip(left).joinType == 3 && title() == "Переход");
     CHECK(t.join() == left);
     w.commands().trigger("delete");

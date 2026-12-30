@@ -414,6 +414,52 @@ static void speed() {
     CHECK(peaks.size() == 24 && ms < 250);
 }
 
+// Переходы, что меняют сам звук: с середины — как подряд, до перехода звук не тронут, к концу тихо
+static void fades() {
+    wav("fade.wav", tone(6, 1000, .3, .2));
+    for (const core::Fade shape : {core::Fade::Soft, core::Fade::Muffled, core::Fade::Echo, core::Fade::Tape}) {
+        core::Project p;
+        track(p, 1);
+        core::Clip c = clip(p, 1, "fade.wav", 0, 5);
+        const int n = 5 * kRate;
+        const auto was = mixed(p, n);
+        c.fadeOut = 2 * kFlicks; c.fadeOutShape = shape;
+        if (shape != core::Fade::Echo) { c.fadeIn = kFlicks; c.fadeInShape = shape; }
+        p.put(c);
+        const auto s = mixed(p, n);
+        double same = 0, worst = 0;
+        for (int i = kRate + 10; i < 3 * kRate - 10; ++i) same = std::max(same, double(std::abs(s[std::size_t(i) * 2] - was[std::size_t(i) * 2])));
+        CHECK(same < 1e-4);
+        for (int i = n - 200; i < n; ++i) worst = std::max(worst, double(std::abs(s[std::size_t(i) * 2])));
+        CHECK(worst < .02);
+        double jump = 0;                                       // ни щелчка на границах
+        for (int i = 1; i < n; ++i) jump = std::max(jump, double(std::abs(s[std::size_t(i) * 2] - s[std::size_t(i - 1) * 2])));
+        CHECK(jump < .3 * 2 * 3.1416 * 1000 / kRate * 2.2);
+        for (const int from : {kRate / 2, 3 * kRate + kRate / 2, 4 * kRate + 777}) {
+            Mixer m(false);
+            m.setProject(p);
+            std::vector<float> part(480 * 2);
+            m.mix(from, part.data(), 480);
+            double far_ = 0;
+            for (std::size_t i = 0; i < part.size(); ++i) far_ = std::max(far_, double(std::abs(part[i] - s[std::size_t(from) * 2 + i])));
+            CHECK(far_ < .002);
+            if (far_ >= .002) std::printf("      вид %d, место %d: %.4f\n", int(shape), from, far_);
+        }
+    }
+    // «Через тишину»: посередине тихо, оба куска на месте
+    core::Project p;
+    track(p, 1);
+    core::Clip a = clip(p, 1, "fade.wav", 0, 2);
+    core::Clip b = clip(p, 2, "fade.wav", 2, 2);
+    b.track = a.track; p.put(b);
+    CHECK(core::setCross(p, a.id, kFlicks, true) && core::crossOf(p, *p.get<core::Clip>(a.id))->hush);
+    const auto s = mixed(p, 4 * kRate);
+    double quiet = 0, loud = 0;
+    for (int i = 2 * kRate - 100; i < 2 * kRate + 100; ++i) quiet = std::max(quiet, double(std::abs(s[std::size_t(i) * 2])));
+    for (int i = kRate; i < kRate + 400; ++i) loud = std::max(loud, double(std::abs(s[std::size_t(i) * 2])));
+    CHECK(quiet < .01 && loud > .29);
+}
+
 // Составной клип звучит так же, как то, из чего он свёрнут
 static void compounds() {
     wav("one.wav", tone(4, 440, .3, .2));
@@ -497,6 +543,7 @@ int main() {
     live();
     needle();
     speed();
+    fades();
     compounds();
     std::error_code ec;
     fs::remove_all(dir, ec);

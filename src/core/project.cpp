@@ -224,11 +224,11 @@ void Clip::fields(Fields &f) {
     f("channels", which); f("stream", stream); f("off", off); f("fit", fit); f("fitted", fitted); f("content", what);
     f("place", place); f("voice", voice); f("placeJoint", placeJoint); f("better", better);
     placeJoint = std::clamp<std::int64_t>(placeJoint, 0, kLongestJoint);
-    fadeInShape = Fade(std::clamp(rise, 0, int(Fade::Slow)));
-    fadeOutShape = Fade(std::clamp(fall, 0, int(Fade::Slow)));
+    fadeInShape = Fade(std::clamp(rise, 0, int(Fade::Tape)));
+    fadeOutShape = Fade(std::clamp(fall, 0, int(Fade::Tape)));
     channels = Channels(std::clamp(which, 0, int(Channels::Mono)));
     content = SoundKind(std::clamp(what, 0, int(SoundKind::Mix)));
-    if (joinTo) { f("joinType", joinType); f("joinLength", joinLength); }
+    if (joinTo) { f("joinType", joinType); f("joinLength", joinLength); f("joinSide", joinSide); joinType = std::clamp(joinType, 0, 15); joinSide = std::clamp(joinSide, 0, 3); }
     if (speedNum <= 0 || speedDen <= 0) speedNum = speedDen = 1;   // испорченная запись не должна ронять просмотр
 }
 void Cue::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("text", text); f("original", original); f("originalWords", originalWords); f("speaker", speaker); f("byHand", byHand); f("words", words); f("style", style); f("keys", keys); f("bind", bind); }

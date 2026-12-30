@@ -708,6 +708,31 @@ static void joins(Card &card) {
         CHECKF(worst < .4, card.name + ", переход " + std::to_string(int(kind)) + ", доля " + std::to_string(k));
         if (worst >= .4) std::printf("      отличие %.2f из 255\n", worst);
     }
+    // Все виды и стороны: в начале — только старое, в конце — только новое, посередине не пусто и без дыр
+    const auto full = c.convert(make.source(w, h, [&](int x, int y) { return std::array<double, 4>{double(x) / w, .3, double(y) / h, 1}; }));
+    const auto other = c.convert(make.source(w, h, [&](int x, int) { return std::array<double, 4>{.2, x % 40 < 20 ? .9 : .4, .7, 1}; }));
+    const Pic first = alone(full, {}), last = alone(other, {});
+    for (int kind = 0; kind < 16; ++kind) for (int side = 0; side < 4; ++side) {
+        if (side && kind != int(Join::Slide) && kind != int(Join::Wipe) && kind != int(Join::Whip) && kind != int(Join::Page)) continue;
+        for (const double k : {0., .37, .5, .81, 1.}) {
+            const auto i = back();
+            c.join(i, full, {}, other, {}, Join(kind), k, side);
+            const Pic r = grab(c, i);
+            double from = 0, to = 0, hole = 0;
+            int bad = 0;
+            for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) for (int n = 0; n < 4; ++n) {
+                const double v = r.at(x, y)[n];
+                bad += !std::isfinite(v);
+                from = std::max(from, std::abs(v - first.at(x, y)[n]) * 255); to = std::max(to, std::abs(v - last.at(x, y)[n]) * 255);
+                if (n == 3) hole = std::max(hole, std::abs(v - 1) * 255);
+            }
+            const std::string name = card.name + ", вид " + std::to_string(kind) + ", сторона " + std::to_string(side) + ", доля " + std::to_string(k);
+            CHECKF(!bad && hole < 1, name);
+            if (k == 0) CHECKF(from < 1.5, name);
+            if (k == 1) CHECKF(to < 1.5, name);
+            if (k > 0 && k < 1) CHECKF(from > 20 && to > 20, name);
+        }
+    }
     CHECK(SUCCEEDED(c.error()));
 }
 
@@ -863,7 +888,7 @@ static void look(Card &card) {
     put(day, {}); put(day, {fx(Effect::Color, {20, 30, 40, 50, 0, 0})}); put(day, {sepia}); put(day, {fx(Effect::Sharpen, {150})});
     put(day, {fx(Effect::Blur, {30})}); put(day, {fx(Effect::Grain, {100, 4})}); put(day, {fx(Effect::Edges, {90, 50, 50})}); put(day, {fx(Effect::Mirror, {0})});
     put(screen, {}); put(screen, {fx(Effect::Key, {40, 10, 50})}, true); put(day, {fx(Effect::Mirror, {1})}); put(day, {fx(Effect::Color, {0, 0, -100})});
-    for (const Join j : {Join::Dissolve, Join::Black, Join::Slide, Join::Wipe}) for (const double k : {.2, .4, .6, .8}) { const auto i = c.canvas(w, h); c.join(i, day, {}, night, {}, j, k); all.push_back(grab(c, i)); }
+    for (int j = 0; j < 16; ++j) for (const double k : {.2, .4, .6, .8}) { const auto i = c.canvas(w, h); c.join(i, day, {}, night, {}, Join(j), k, j == int(Join::Page)); all.push_back(grab(c, i)); }
     const int down = int(all.size() + across - 1) / across;
     std::string out = "P6\n" + std::to_string(w * across) + " " + std::to_string(h * down) + "\n255\n";
     const size_t start = out.size();

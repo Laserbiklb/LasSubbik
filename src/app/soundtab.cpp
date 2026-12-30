@@ -810,7 +810,7 @@ QBoxLayout *SoundTab::sections(QBoxLayout *v) {
 // Без «Профи» — только если эффект уже стоит
 void SoundTab::effects(QBoxLayout *v, const QString &key, const core::Id &owner) {
     const core::SoundChain chain = core::chainOf(m_project, owner);
-    QBoxLayout *in = section(v, key, tx("sound.fx"), [owner](const core::Project &p) { const auto n = core::chainOf(p, owner).size(); return n ? QString::number(n) : tx("sound.no"); });
+    QBoxLayout *in = section(v, key, tx("sound.fx"), [owner](const core::Project &p) { const auto k = p.get<core::Clip>(owner); const auto n = core::chainOf(p, owner).size() + (k && k->channels != core::Channels::Both); return n ? QString::number(n) : tx("sound.no"); });
     if (!in) return;
     const auto c = m_project.get<core::Clip>(owner);
     const auto t = c ? m_project.get<core::Track>(c->track) : nullptr;
@@ -842,6 +842,7 @@ void SoundTab::effects(QBoxLayout *v, const QString &key, const core::Id &owner)
         };
         addWide(in, row, EffectRow::kPad);
     }
+    if (c && c->channels != core::Channels::Both) oneEar(in, locked);
     auto *add = new Button(Button::Link, tx("fx.add"), QStringLiteral("plus"));
     add->setIconSize(15);
     add->setPadding(0, 4);
@@ -851,6 +852,16 @@ void SoundTab::effects(QBoxLayout *v, const QString &key, const core::Id &owner)
         for (int k = 0; k < int(core::SoundFx::Plugin); ++k) {
             if (core::SoundFx(k) == core::SoundFx::Balance && !m_project.get<core::Clip>(owner)) continue;      // сторона — у куска, а не у всей дорожки
             MenuItem m; m.text = tx(effectName(core::SoundFx(k))); m.run = [this, change, owner, k] { int id = 0; change("step.fx.add", [&](core::SoundChain &x) { id = core::addSound(x, core::SoundFx(k)); }); if (onOpenFx) onOpenFx(owner, id); }; l << m; }
+        // Какую половину записи взять: не звено цепочки, а настройка куска
+        const auto clip = m_project.get<core::Clip>(owner);
+        const auto media = clip ? m_project.get<core::Media>(clip->media) : nullptr;
+        if (media && !core::isCompound(*media)) {
+            MenuItem m;
+            m.text = tx("sound.channels");
+            m.enabled = clip->channels == core::Channels::Both;
+            m.run = [this] { edit("step.channels", [&](core::Project &p) { core::changeClips(p, m_pick.clips, [](core::Clip &c) { c.channels = core::Channels::Left; }); }); };
+            l << m;
+        }
         l << MenuItem::separator();
         MenuItem plugs, again;
         plugs.text = tx("fx.plugins");
@@ -866,6 +877,44 @@ void SoundTab::effects(QBoxLayout *v, const QString &key, const core::Id &owner)
         m->popupAt(at + QPoint(0, add->height()), at.y());
     });
     in->addWidget(add, 0, Qt::AlignLeft);
+}
+
+// «Звук только в одном ухе»: запись слышна лишь слева или справа — взять эту половину в оба уха
+void SoundTab::oneEar(QBoxLayout *v, bool locked) {
+    static const char *const words[] = {"channels.both", "channels.left", "channels.right", "channels.center", "channels.mono"};
+    const auto first = m_project.get<core::Clip>(m_pick.clips.front());
+    const auto media = first ? m_project.get<core::Media>(first->media) : nullptr;
+    if (!media) return;
+    auto *h = new QHBoxLayout;
+    h->setContentsMargins(0, 4, 0, 0);
+    h->addWidget(new Label(tx("sound.channels"), 13));
+    h->addStretch();
+    auto *drop = new Button(Button::Tool, {}, QStringLiteral("x"));
+    drop->setAccessibleName(tx("sound.channels.drop"));
+    drop->setToolTip(tx("sound.channels.drop"));
+    drop->setIconSize(12);
+    drop->setFixedSize(24, 24);
+    drop->setEnabled(!locked);
+    const auto put = [this](core::Channels k) { edit("step.channels", [&](core::Project &p) { core::changeClips(p, m_pick.clips, [k](core::Clip &c) { c.channels = k; }); }); };
+    connect(drop, &QAbstractButton::clicked, this, [put] { put(core::Channels::Both); });
+    h->addWidget(drop);
+    v->addLayout(h);
+    QList<int> kinds{1, 2};
+    const auto i = m_inside.find(media->path);
+    if ((i != m_inside.end() && i->second.channels > 2) || first->channels == core::Channels::Center) kinds << 3;
+    kinds << 4;
+    QStringList items;
+    for (const int k : kinds) items << tx(words[k]);
+    auto *box = new ComboBox(tx("channels.heard"), items);
+    line(v, tx("channels.heard"))->addWidget(box, 1);
+    box->onChange = [put, kinds](int k) { put(core::Channels(kinds[k])); };
+    m_fill.push_back([this, box, kinds] {
+        std::optional<int> all;
+        bool same = true;
+        for (const core::Id &id : m_pick.clips) if (const auto c = m_project.get<core::Clip>(id)) { same = same && (!all || *all == int(c->channels)); all = int(c->channels); }
+        const int at = same && all ? int(kinds.indexOf(*all)) : -1;
+        if (at >= 0) box->setShown({}, at, false); else box->setShown(QStringLiteral("—"), -1, false);
+    });
 }
 
 void SoundTab::clipPage(QBoxLayout *v) {
@@ -896,7 +945,7 @@ void SoundTab::clipPage(QBoxLayout *v) {
         v->addWidget(l);
     }
     // Плавное начало и конец — на таймлайне: правая кнопка у края звука, «Переход»
-    // Каналы: «Центр» — если он в файле есть; дорожки файла — если их несколько
+    // Дорожки файла — если их несколько
     Inside inside;
     bool file = media != nullptr;
     for (const core::Id &id : ids) if (const auto c = m_project.get<core::Clip>(id)) file = file && c->media == first->media;
@@ -905,31 +954,16 @@ void SoundTab::clipPage(QBoxLayout *v) {
         if (const auto i = m_inside.find(media->path); i != m_inside.end()) inside = i->second;
         else if (m_asked.insert(media->path).second && onStreams) onStreams(*media);
     }
-    static const char *const words[] = {"channels.both", "channels.left", "channels.right", "channels.center", "channels.mono"};
-    // Без «Профи» — только если уже выбрано не «оба» или в видео несколько звуковых дорожек
     bool changed = false;
     for (const core::Id &id : ids) if (const auto c = m_project.get<core::Clip>(id)) changed = changed || c->channels != core::Channels::Both;
-    const bool shown = !comp;
-    if (!shown) {} else if (auto *in = section(v, QStringLiteral("channels"), tx("sound.channels"), [same](const core::Project &p) { const auto k = same([](const core::Clip &c) { return double(int(c.channels)); })(p); static const char *const brief[] = {"channels.both.s", "channels.left.s", "channels.right.s", "channels.center.s", "channels.mono.s"}; return k ? tx(brief[int(*k)]) : QStringLiteral("—"); })) {
-        auto *r = line(in, tx("channels.heard"));
-        QList<int> kinds{0, 1, 2};
-        if (inside.channels > 2 || first->channels == core::Channels::Center) kinds << 3;
-        kinds << 4;
-        QStringList items;
-        for (const int k : kinds) items << tx(words[k]);
-        auto *box = new ComboBox(tx("channels.heard"), items);
-        r->addWidget(box, 1);
-        box->onChange = [this, kinds](int i) { edit("step.channels", [&](core::Project &p) { core::changeClips(p, m_pick.clips, [&](core::Clip &c) { c.channels = core::Channels(kinds[i]); }); }); };
-        const auto now = same([](const core::Clip &c) { return double(int(c.channels)); });
-        m_fill.push_back([this, box, kinds, now] { if (const auto k = now(m_project)) box->setShown({}, int(kinds.indexOf(int(*k))), false); else box->setShown(QStringLiteral("—"), -1, false); });
-        if (file && inside.names.size() > 1) {
-            auto *q = line(in, tx("channels.file"));
-            auto *streams = new ComboBox(tx("channels.file"), inside.names);
-            q->addWidget(streams, 1);
-            streams->onChange = [this](int i) { edit("step.stream", [&](core::Project &p) { core::changeClips(p, m_pick.clips, [&](core::Clip &c) { c.stream = i + 1; }); }); };
-            const auto which = same([](const core::Clip &c) { return double(std::max(1, c.stream)); });
-            m_fill.push_back([this, streams, which] { if (const auto k = which(m_project)) streams->setShown({}, int(*k) - 1, false); else streams->setShown(QStringLiteral("—"), -1, false); });
-        }
+    if (!one && changed && !comp) oneEar(v, locked);
+    if (file && inside.names.size() > 1) if (auto *in = section(v, QStringLiteral("stream"), tx("sound.stream"), [same, names = inside.names](const core::Project &p) { const auto k = same([](const core::Clip &c) { return double(std::max(1, c.stream)); })(p); return k ? names.value(int(*k) - 1) : tx("sound.differs"); })) {
+        auto *q = line(in, tx("channels.file"));
+        auto *streams = new ComboBox(tx("channels.file"), inside.names);
+        q->addWidget(streams, 1);
+        streams->onChange = [this](int i) { edit("step.stream", [&](core::Project &p) { core::changeClips(p, m_pick.clips, [&](core::Clip &c) { c.stream = i + 1; }); }); };
+        const auto which = same([](const core::Clip &c) { return double(std::max(1, c.stream)); });
+        m_fill.push_back([this, streams, which] { if (const auto k = which(m_project)) streams->setShown({}, int(*k) - 1, false); else streams->setShown(QStringLiteral("—"), -1, false); });
     }
     // Дорожка заперта — всё, что меняет клип, серое; разделы открываются
     if (locked) {

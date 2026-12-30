@@ -113,7 +113,7 @@ std::vector<engine::TimelineScene::Join> TimelinePanel::joinsOf(const core::Proj
             const core::JoinSpan s = core::joinSpan(p, c);
             if (!s) continue;
             const core::JoinStill z = core::joinStill(p, c, s);
-            r.push_back({c.id, i, secs(g.time(s.from)), secs(g.time(s.from + s.count)), secs(b.end), secs(z.left), secs(z.right), false});
+            r.push_back({c.id, i, secs(g.time(s.from)), secs(g.time(s.from + s.count)), secs(b.end), secs(z.left), secs(z.right), false, false, joinName(core::JoinType(c.joinType)).toStdString()});
         }
     }
     return r;
@@ -511,29 +511,32 @@ QList<MenuItem> TimelinePanel::keyMenu(const QPointF &p) {
 
 void TimelinePanel::joinMenu(const core::Id &left, const QPoint &at) {
     const auto c = m_project.get<core::Clip>(left);
-    const core::JoinSpan s = c ? core::joinSpan(m_project, *c) : core::JoinSpan{};
-    if (!s || (refuse && refuse())) return;
-    auto *w = new JoinPopup(core::JoinType(c->joinType), secs(c->joinLength), secs(core::joinLimit(m_project, *c, *s.right)), window());
+    const auto next = c ? core::nextTo(m_project, *c) : nullptr;
+    const std::int64_t most = next ? core::joinLimit(m_project, *c, *next) : 0;
+    if (!most || (refuse && refuse())) return;
+    const bool there = bool(core::joinSpan(m_project, *c));
+    auto *w = new JoinPopup(there ? c->joinType : -1, c->joinSide, secs(there ? c->joinLength : std::min(most, core::kFlicks / 2)), secs(most), window());
     const auto change = [this, left](const char *title, const std::function<void(core::Project &, const core::Clip &)> &f) {
         const auto now = m_project.get<core::Clip>(left);
         if (!now) return;
         core::Project q = m_project;
         f(q, *now);
         edit(std::move(q), title);
-        m_join = m_project.get<core::Clip>(left) ? left : core::Id{};       // остаётся выбранным: Delete уберёт его
+        m_join = m_project.get<core::Clip>(left) && m_project.get<core::Clip>(left)->joinTo ? left : core::Id{};       // остаётся выбранным: Delete уберёт его
         push();
     };
-    w->onType = [change, left](core::JoinType t) { change("step.join", [&](core::Project &q, const core::Clip &k) { core::setJoin(q, left, t, k.joinLength); }); };
-    w->onLength = [change, left](double v) { change("step.join.length", [&](core::Project &q, const core::Clip &k) { core::setJoin(q, left, core::JoinType(k.joinType), std::int64_t(std::llround(v * double(core::kFlicks)))); }); };
+    const auto flicks_ = [](double v) { return std::int64_t(std::llround(v * double(core::kFlicks))); };
+    w->onPick = [change, left, flicks_](core::JoinType t, std::optional<core::JoinSide> side, double seconds) { change("step.join", [&](core::Project &q, const core::Clip &) { core::setJoin(q, left, t, flicks_(seconds), side); }); };
+    w->onLength = [change, left, flicks_](double v) { change("step.join.length", [&](core::Project &q, const core::Clip &k) { if (k.joinTo) core::setJoin(q, left, core::JoinType(k.joinType), flicks_(v)); }); };
     w->onDrop = [this, left] { m_join = left; m_key = {}; eraseKeys(); };
     m_joinPopup = w;
     w->popupAt(at);
 }
 
-// «Переход ▸» в меню видео: у ближнего стыка этого клипа
+// «Переход…» в меню видео: у ближнего стыка этого клипа
 MenuItem TimelinePanel::joinItem(const core::Id &clip, std::int64_t at) {
     MenuItem m;
-    m.text = tx("clip.join");
+    m.text = tx("clip.join") + QStringLiteral("…");
     const auto c = m_project.get<core::Clip>(clip);
     core::Id left;
     if (c) {
@@ -546,19 +549,11 @@ MenuItem TimelinePanel::joinItem(const core::Id &clip, std::int64_t at) {
     }
     m.enabled = bool(left);
     if (!left) { m.hint = tx("join.none"); return m; }
-    const auto l = m_project.get<core::Clip>(left);
-    const bool there = bool(core::joinSpan(m_project, *l));
-    m.sub = [this, left, there, type = l->joinType, length = l->joinLength] {
-        QList<MenuItem> all;
-        for (int i = 0; i < 4; ++i) {
-            MenuItem k;
-            k.text = joinName(core::JoinType(i));
-            k.checked = there && type == i;
-            k.picture = [i](QPainter &q, const QRectF &r, const QColor &) { drawJoin(q, QRectF(r.x() - 5, r.y(), 28, 18), core::JoinType(i)); };
-            k.run = [this, left, i, there, length] { if (refuse && refuse()) return; core::Project q = m_project; if (core::setJoin(q, left, core::JoinType(i), there ? length : core::kFlicks / 2)) edit(std::move(q), "step.join"); };
-            all << k;
-        }
-        return all;
+    m.run = [this, left] {
+        const auto l = m_project.get<core::Clip>(left);
+        if (!l) return;
+        const QPoint at = m_view->mapToGlobal(QPoint(qRound(shown().x(secs(l->start + l->length))), kRuler));
+        QTimer::singleShot(0, this, [this, left, at] { joinMenu(left, at); });       // меню сначала закроется
     };
     return m;
 }

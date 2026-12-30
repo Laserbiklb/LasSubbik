@@ -1,4 +1,5 @@
 #include "stage.h"
+#include "join.h"
 #include "drawing.h"
 #include "files.h"
 #include "picturelook.h"
@@ -880,8 +881,8 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
             engine::Place at[2]{place(k), place(k + 1)};
             for (std::size_t i = 0; i < 2; ++i) if (!now[k + i].look.empty() || now[k + i].lean) if (const auto own = m_composer->canvas(w, h, true); own && (now[k + i].lean ? tilted(k + i, *(mate + std::ptrdiff_t(i))->clip, own) : dressed(k + i, *(mate + std::ptrdiff_t(i))->clip, own))) { side[i] = own; at[i] = {}; }
             if (!videoLane(k)) aside();
-            m_composer->join(m_canvas, side[0], at[0], side[1], at[1], engine::Join(std::clamp(now[k].join, 0, 3)), now[k].part);
-            if (video && videoLane(k)) m_composer->join(video, side[0], at[0], side[1], at[1], engine::Join(std::clamp(now[k].join, 0, 3)), now[k].part);
+            m_composer->join(m_canvas, side[0], at[0], side[1], at[1], engine::Join(std::clamp(now[k].join % 64, 0, core::kJoins - 1)), now[k].part, now[k].join / 64);
+            if (video && videoLane(k)) m_composer->join(video, side[0], at[0], side[1], at[1], engine::Join(std::clamp(now[k].join % 64, 0, core::kJoins - 1)), now[k].part, now[k].join / 64);
             ++k;
         } else if (now[k].lean && mate != m_layers.end()) {
             aside();

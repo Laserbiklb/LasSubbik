@@ -108,6 +108,8 @@ static void joins() {
     CHECK(!setJoin(p, {3, 3}, JoinType::Dissolve) && !setJoin(p, {3, 9}, JoinType::Dissolve));
     // Пределы: 0,1–5 с и не больше половины каждого клипа
     CHECK(setJoin(p, {3, 1}, JoinType::Slide, 5 * kFlicks) && clip(p, 1).joinLength == 30 * f && clip(p, 1).joinType == 2);
+    CHECK(clip(p, 1).joinSide == 0 && setJoin(p, {3, 1}, JoinType::Slide, 5 * kFlicks, JoinSide::Up) && clip(p, 1).joinSide == 3 && setJoin(p, {3, 1}, JoinType::Slide, 5 * kFlicks) && clip(p, 1).joinSide == 3);
+    CHECK(setJoin(p, {3, 1}, JoinType::Page, 5 * kFlicks) && clip(p, 1).joinSide == int(JoinSide::Left) && setJoin(p, {3, 1}, JoinType::Circle, 5 * kFlicks, JoinSide::Down) && clip(p, 1).joinSide == 0);
     CHECK(setJoin(p, {3, 1}, JoinType::Slide, 0) && clip(p, 1).joinLength == 3 * f && joinLimit(p, clip(p, 1), clip(p, 2)) == 30 * f);
     { Project q = line({900, 900}); CHECK(setJoin(q, {3, 1}, JoinType::Wipe, 60 * kFlicks) && clip(q, 1).joinLength == 5 * kFlicks); }
     { Project q = line({100, 5}); CHECK(!setJoin(q, {3, 1}, JoinType::Wipe)); }

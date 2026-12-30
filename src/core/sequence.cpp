@@ -253,7 +253,7 @@ std::vector<Layer> layersAt(const Project &p, std::int64_t time, const ClipList 
         const Layer add{p.get<Clip>(other.id), std::move(m), insideFile(other, time), before ? from : other.start, before ? other.start + other.length : to};
         i = r.insert(before ? i + 1 : i, add);
         if (before) --i;
-        i->join = c.joinType;
+        i->join = c.joinType + 64 * c.joinSide;
         i->part = (double(frame - s.from) + .5) / double(s.count);
     });
     return r;

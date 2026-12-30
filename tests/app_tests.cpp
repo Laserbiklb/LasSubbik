@@ -1,5 +1,7 @@
 // Проверка кнопок, полей и окон без показа на экране.
 //   app_tests [папка] — ещё и сохранить снимки листов
+#include "join.h"
+#include "keywindows.h"
 #include "coverwindow.h"
 #include "decortab.h"
 #include "cuelist.h"
@@ -298,7 +300,7 @@ static void soundPanels(const QDir &d) {
     shot("SoundOut", {P::Output, {}, {}});
     shot("SoundPro", clip);
     for (const char *k : {"clipFx", "fades", "channels", "duck"}) a.openSection(k, true);
-    { SoundChain c; addSound(c, SoundFx::Equalizer); addSound(c, SoundFx::Compressor); p = withChain(p, said, c); }
+    { SoundChain c; addSound(c, SoundFx::Equalizer); addSound(c, SoundFx::Compressor); addSound(c, SoundFx::Balance); p = withChain(p, said, c); Clip k = *p.get<Clip>(said); k.channels = Channels::Left; p.put(k); }
     shot("SoundAll-кусок", clip, 700);
     shot("SoundAll-дорожка", track, 700);
     { Track t = *p.get<Track>(own); t.locked = true; t.solo = true; p.put(t); t = *p.get<Track>(voice); t.muted = true; p.put(t); }
@@ -1274,6 +1276,31 @@ struct FakeSpell : SpellNet {
     }
 };
 
+// Окно переходов: шестнадцать видов, сторона есть не у всех, выбор не закрывает, «Убрать» закрывает
+static void joinWindow(const QDir &d) {
+    using core::JoinType, core::JoinSide, core::kJoins;
+    QWidget host;
+    auto *w = new JoinPopup(int(JoinType::Wipe), int(JoinSide::Left), .5, 2, &host);
+    int picked = -1, side = -1, dropped = 0;
+    w->onPick = [&](JoinType t, std::optional<JoinSide> s, double) { picked = int(t); side = s ? int(*s) : -1; };
+    w->onDrop = [&] { ++dropped; };
+    w->show();
+    QCoreApplication::processEvents();
+    CHECK(w->grab(w->body()).save(d.filePath("Joins.png")));
+    w->choose(JoinPopup::kSides + int(JoinSide::Up));
+    CHECK(picked == int(JoinType::Wipe) && side == int(JoinSide::Up));
+    w->choose(int(JoinType::Mosaic));
+    CHECK(picked == int(JoinType::Mosaic) && side == -1 && w->isVisible());
+    w->choose(JoinPopup::kSides);                              // у мозаики стороны нет
+    CHECK(picked == int(JoinType::Mosaic) && side == -1);
+    w->choose(JoinPopup::kDrop);
+    CHECK(dropped == 1);
+    QStringList names;
+    for (int i = 0; i < kJoins; ++i) names << joinName(JoinType(i));
+    CHECK(names.removeDuplicates() == 0);
+    QCoreApplication::processEvents();
+}
+
 static void spelling(const QDir &d) {
     using namespace core;
     struct Hide : QObject {
@@ -1567,6 +1594,7 @@ int main(int argc, char **argv) {
         const QDir d(QString::fromLocal8Bit(argv[1]));
         d.mkpath(".");
         soundPanels(d);
+        joinWindow(d);
         cuePanel(d);
         picturePanel(d);
         decorPanel(d);

@@ -167,76 +167,111 @@ void CurveWindow::keyPressEvent(QKeyEvent *e) {
 
 // ---------------------------------------------------------------- переход
 
-QString joinName(core::JoinType t) { const char *const all[] = {"join.dissolve", "join.black", "join.slide", "join.wipe"}; return tx(all[int(t)]); }
+QString joinName(core::JoinType t) {
+    static const char *const all[core::kJoins] = {"join.dissolve", "join.black", "join.slide", "join.wipe", "join.white", "join.blur", "join.zoomin", "join.zoomout", "join.turn", "join.circle", "join.clock", "join.blinds", "join.mosaic", "join.glitch", "join.whip", "join.page"};
+    return tx(all[qBound(0, int(t), core::kJoins - 1)]);
+}
 
+// Два кадра с человечками, красный уступает синему
 void drawJoin(QPainter &p, const QRectF &r, core::JoinType t) {
+    using T = core::JoinType;
+    const QColor a(0xc9, 0x55, 0x6b), a2(0xe8, 0xa3, 0xae), b(0x3f, 0x6f, 0xb5), b2(0x9d, 0xbb, 0xe6), black(0, 0, 0), white(255, 255, 255);
     p.save();
     QPainterPath clip;
-    clip.addRoundedRect(r, 3, 3);
-    p.setClipPath(clip);
+    clip.addRoundedRect(r, 4, 4);
+    p.setClipPath(clip, Qt::IntersectClip);
     p.translate(r.topLeft());
-    p.scale(r.width() / 28, r.height() / 18);
-    p.fillRect(QRectF(0, 0, 28, 18), QColor(0x5b, 0x72, 0x88));
-    const QColor light(0xcf, 0xd8, 0xe2);
-    if (t == core::JoinType::Dissolve) {
-        QLinearGradient g(0, 0, 28, 0);
-        g.setColorAt(0, light);
-        g.setColorAt(1, QColor(0xcf, 0xd8, 0xe2, 0));
-        p.fillRect(QRectF(0, 0, 28, 18), g);
-    } else if (t == core::JoinType::Black) p.fillRect(QRectF(9, 0, 10, 18), QColor(0x0a, 0x0a, 0x0a));
-    else if (t == core::JoinType::Slide) {
-        p.fillRect(QRectF(0, 0, 13, 18), light);
-        p.setPen(QPen(QColor(0x1b, 0x1b, 0x1b), 1.7));
-        p.drawLine(QPointF(8, 9), QPointF(19, 9));
-        p.drawPolyline(QPolygonF{QPointF(15.5, 5.5), QPointF(19, 9), QPointF(15.5, 12.5)});
-    } else {
-        p.setPen(Qt::NoPen);
-        p.setBrush(light);
-        p.drawPolygon(QPolygonF{QPointF(0, 0), QPointF(18, 0), QPointF(10, 18), QPointF(0, 18)});
+    p.scale(r.width() / 96, r.height() / 54);
+    p.setPen(Qt::NoPen);
+    const QRectF all(0, 0, 96, 54);
+    const auto shot = [&](const QColor &back, const QColor &man) { p.fillRect(all, back); p.setBrush(man); p.drawEllipse(QPointF(48, 22), 10, 10); p.drawRoundedRect(QRectF(33, 35, 30, 22), 8, 8); };
+    const auto moved = [&](const QTransform &m, bool next) { p.save(); p.setTransform(m, true); next ? shot(b, b2) : shot(a, a2); p.restore(); };
+    const auto see = [&](double k, const auto &draw) { p.save(); p.setOpacity(p.opacity() * k); draw(); p.restore(); };
+    const auto cut = [&](const QPainterPath &by) { shot(a, a2); p.save(); p.setClipPath(by, Qt::IntersectClip); shot(b, b2); p.restore(); };
+    const auto about = [](double z, double turn = 0) { QTransform m; m.translate(48, 27); m.rotate(turn); m.scale(z, z); m.translate(-48, -27); return m; };
+    QPainterPath by;
+    switch (t) {
+    case T::Dissolve: shot(a, a2); see(.5, [&] { shot(b, b2); }); break;
+    case T::Black: shot(a, a2); see(.75, [&] { p.fillRect(all, black); }); break;
+    case T::White: shot(a, a2); see(.75, [&] { p.fillRect(all, white); }); break;
+    case T::Slide: moved(QTransform::fromTranslate(48, 0), false); moved(QTransform::fromTranslate(-48, 0), true); break;
+    case T::Wipe: by.addPolygon(QPolygonF{QPointF(0, 0), QPointF(60, 0), QPointF(36, 54), QPointF(0, 54)}); cut(by); break;
+    case T::Blur: p.fillRect(all, a); for (const auto &[z, k] : {std::pair(25., .3), {18., .35}, {11., .4}}) { p.setBrush(z > 20 ? a2 : b2); see(k, [&, z = z] { p.drawEllipse(QPointF(48, 27), z, z); }); } break;
+    case T::ZoomIn: moved(about(2), false); see(.45, [&] { shot(b, b2); }); break;
+    case T::ZoomOut: shot(b, b2); moved(about(.5), false); break;
+    case T::Turn: shot(b, b2); moved(about(.62, 24), false); break;
+    case T::Circle: by.addEllipse(QPointF(48, 27), 20, 20); cut(by); break;
+    case T::Clock: by.moveTo(48, 27); by.lineTo(48, -80); by.lineTo(200, -80); by.lineTo(200, 200); by.lineTo(48, 200); by.closeSubpath(); cut(by); break;
+    case T::Blinds: for (int i = 0; i < 6; ++i) by.addRect(QRectF(i * 16, 0, 9, 54)); cut(by); break;
+    case T::Mosaic: { const QColor c[]{a, b, a2, b2}; p.setRenderHint(QPainter::Antialiasing, false); for (int y = 0; y < 4; ++y) for (int x = 0; x < 7; ++x) p.fillRect(QRectF(x * 14, y * 14, 14.5, 14.5), c[(x * 3 + y * 5 + x * y) % 4]); p.setRenderHint(QPainter::Antialiasing); break; }
+    case T::Glitch: shot(a, a2); for (int i = 0; i < 4; ++i) p.fillRect(QRectF(i % 2 ? -11 : 9, 4 + 13 * i, 96, 6), i % 2 ? b2 : QColor(0x5f, 0xe0, 0xd0)); break;
+    case T::Whip: p.fillRect(all, a); for (int i = 0; i < 5; ++i) { p.setBrush(i % 2 ? b2 : a2); p.drawRoundedRect(QRectF(i * 7, 6 + i * 9.5, 70 - i * 5, 4), 2, 2); } break;
+    case T::Page:
+        shot(b, b2);
+        by.addPolygon(QPolygonF{QPointF(0, 0), QPointF(62, 0), QPointF(38, 54), QPointF(0, 54)});
+        p.save(); p.setClipPath(by, Qt::IntersectClip); shot(a, a2); p.restore();
+        p.setBrush(QColor(0xf3, 0xd3, 0xd9));
+        p.drawPolygon(QPolygonF{QPointF(62, 0), QPointF(38, 54), QPointF(30, 14)});
+        break;
     }
     p.restore();
 }
 
-JoinPopup::JoinPopup(core::JoinType type, double seconds, double most, QWidget *parent) : Popup(parent), m_type(type) {
+namespace { constexpr int kCellW = 100, kCellH = 80, kCells = 4, kJoinTop = 32; }
+JoinPopup::JoinPopup(int type, int side, double seconds, double most, QWidget *parent) : Popup(parent), m_type(type), m_side(side) {
     setAttribute(Qt::WA_DeleteOnClose);
     setMouseTracking(true);
-    setBodySize({230, 5 + 25 + 4 * 32 + 34 + 11 + 28 + 5});
+    setBodySize({12 + kCells * kCellW + (kCells - 1) * 6 + 12, kJoinTop + 4 * (kCellH + 6) + 40 + 1 + 5 + 28 + 5});
     m_length = new NumberField(tx("join.length"), seconds, .1, most, 2, this);
     m_length->setStep(.1);
     m_length->setFixedSize(54, 28);
-    m_length->move(kShadow + 230 - 5 - 12 - 54, kShadow + 30 + 4 * 32 + 3);
-    m_length->onChange = [this](double v) { if (onLength) onLength(v); };
+    m_length->move(kShadow + body().width() - 12 - 54, kShadow + kJoinTop + 4 * (kCellH + 6) + 4);
+    m_length->onChange = [this](double v) { if (onLength && m_type >= 0) onLength(v); };
 }
-QRect JoinPopup::row(int i) const { return i < 4 ? QRect(kShadow + 5, kShadow + 30 + i * 32, 220, 32) : QRect(kShadow + 5, kShadow + 30 + 4 * 32 + 34 + 11, 220, 28); }
-int JoinPopup::at(const QPoint &p) const { for (int i = 0; i < 5; ++i) if (row(i).contains(p)) return i; return -1; }
+QRect JoinPopup::row(int i) const {
+    const int foot = kShadow + kJoinTop + 4 * (kCellH + 6);
+    if (i < kSides) return {kShadow + 12 + i % kCells * (kCellW + 6), kShadow + kJoinTop + i / kCells * (kCellH + 6), kCellW, kCellH};
+    if (i < kDrop) return {kShadow + 12 + 68 + (i - kSides) * 32, foot + 4, 28, 28};
+    return {kShadow + 5, foot + 40 + 6, body().width() - 10, 28};
+}
+int JoinPopup::at(const QPoint &p) const {
+    for (int i = 0; i <= kDrop; ++i) if (row(i).contains(p)) return (i >= kSides && i < kDrop && (m_type < 0 || !core::sided(core::JoinType(m_type)))) || (i == kDrop && m_type < 0) ? -1 : i;
+    return -1;
+}
 void JoinPopup::paintEvent(QPaintEvent *e) {
     Popup::paintEvent(e);
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const int x = kShadow + 17;
-    theme::text(p, QRectF(x, kShadow + 5, 200, 25), Qt::AlignLeft | Qt::AlignVCenter, tx("join.title"), inter(12), QColor(kGray));
-    for (int i = 0; i < 5; ++i) {
+    const int x = kShadow + 12, foot = kShadow + kJoinTop + 4 * (kCellH + 6);
+    theme::text(p, QRectF(x, kShadow + 5, 300, 25), Qt::AlignLeft | Qt::AlignVCenter, tx("join.title"), inter(12), QColor(kGray));
+    for (int i = 0; i < core::kJoins; ++i) {
         const QRect r = row(i);
-        const bool on = i == m_hot;
-        if (on) round(p, r, 4, QColor(kBlue));
-        const QColor fg(on ? kWhite : kText);
-        if (i == 4) {
-            theme::text(p, QRectF(x, r.y(), 160, r.height()), Qt::AlignLeft | Qt::AlignVCenter, tx("join.drop"), inter(), fg);
-            theme::text(p, QRectF(r).adjusted(0, 0, -12, 0), Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("Delete"), inter(12), QColor(on ? kWhite : kGray));
-            continue;
-        }
-        drawJoin(p, QRectF(x, r.y() + 7, 28, 18), core::JoinType(i));
-        theme::text(p, QRectF(x + 39, r.y(), 140, r.height()), Qt::AlignLeft | Qt::AlignVCenter, joinName(core::JoinType(i)), inter(), fg);
-        if (core::JoinType(i) == m_type) {
-            p.setPen(QPen(fg, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            p.setBrush(Qt::NoBrush);
-            const double cx = r.right() - 20, cy = r.center().y() + .5;
-            p.drawPolyline(QPolygonF{QPointF(cx, cy + .5), QPointF(cx + 3, cy + 3.5), QPointF(cx + 8.5, cy - 3.5)});
-        }
+        round(p, r, 6, i == m_hot ? QColor(0x43, 0x43, 0x43) : QColor(0x36, 0x36, 0x36));
+        drawJoin(p, QRectF(r.x() + 5, r.y() + 5, r.width() - 10, 50), core::JoinType(i));
+        theme::text(p, QRectF(r.x(), r.y() + 56, r.width(), 22), Qt::AlignCenter, joinName(core::JoinType(i)), inter(12), QColor(i == m_type ? kWhite : kText));
+        if (i == m_type) { p.setPen(QPen(QColor(kBlue), 2)); p.setBrush(Qt::NoBrush); p.drawRoundedRect(QRectF(r).adjusted(1, 1, -1, -1), 6, 6); }
     }
-    const int y = kShadow + 30 + 4 * 32;
-    theme::text(p, QRectF(x, y, 120, 34), Qt::AlignLeft | Qt::AlignVCenter, tx("join.length"), inter(), QColor(kGray));
-    p.fillRect(kShadow + 5, y + 34 + 5, 220, 1, QColor(kPopupLine));
+    // Сторона: стрелки; у вида без стороны — серые
+    const bool can = m_type >= 0 && core::sided(core::JoinType(m_type));
+    theme::text(p, QRectF(x, foot, 66, 36), Qt::AlignLeft | Qt::AlignVCenter, tx("fx.side"), inter(), QColor(can ? kGray : qRgb(0x5a, 0x5a, 0x5a)));
+    for (int i = 0; i < 4; ++i) {
+        const QRect r = row(kSides + i);
+        round(p, r, 4, can && i == m_side ? QColor(kBlue) : can && m_hot == kSides + i ? QColor(0x43, 0x43, 0x43) : QColor(0x36, 0x36, 0x36));
+        p.save();
+        p.translate(QRectF(r).center());
+        p.rotate(i == 0 ? 0 : i == 1 ? 180 : i == 2 ? 90 : -90);
+        p.setPen(QPen(can ? QColor(i == m_side ? kWhite : kText) : QColor(0x5a, 0x5a, 0x5a), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawLine(QPointF(-5, 0), QPointF(5, 0));
+        p.drawPolyline(QPolygonF{QPointF(1.5, -3.5), QPointF(5, 0), QPointF(1.5, 3.5)});
+        p.restore();
+    }
+    theme::text(p, QRectF(kShadow, foot, body().width() - 12 - 54 - 10, 36), Qt::AlignRight | Qt::AlignVCenter, tx("join.length"), inter(), QColor(kGray));
+    p.fillRect(kShadow + 5, foot + 40, body().width() - 10, 1, QColor(kPopupLine));
+    const QRect r = row(kDrop);
+    const bool on = m_hot == kDrop, any = m_type >= 0;
+    if (on) round(p, r, 4, QColor(kBlue));
+    theme::text(p, QRectF(x, r.y(), 200, r.height()), Qt::AlignLeft | Qt::AlignVCenter, tx("join.drop"), inter(), any ? QColor(on ? kWhite : kText) : QColor(0x5a, 0x5a, 0x5a));
+    if (any) theme::text(p, QRectF(r).adjusted(0, 0, -7, 0), Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("Delete"), inter(12), QColor(on ? kWhite : kGray));
 }
 void JoinPopup::mouseMoveEvent(QMouseEvent *e) { if (const int i = at(e->position().toPoint()); i != m_hot) { m_hot = i; update(); } }
 void JoinPopup::mousePressEvent(QMouseEvent *e) {
@@ -245,13 +280,21 @@ void JoinPopup::mousePressEvent(QMouseEvent *e) {
 }
 void JoinPopup::choose(int i) {
     if (m_length->isModified()) m_length->commit();
-    const auto type = onType;
-    const auto drop = onDrop;
-    close();
-    if (i == 4) { if (drop) drop(); } else if (type) type(core::JoinType(i));
+    if (i == kDrop) {
+        const auto drop = onDrop;
+        close();
+        if (drop) drop();
+        return;
+    }
+    if (i < 0 || i > kDrop) return;
+    const bool side = i >= kSides;
+    if (side && (m_type < 0 || !core::sided(core::JoinType(m_type)))) return;
+    if (side) m_side = i - kSides; else if (i != m_type) { m_type = i; m_side = int(core::usualSide(core::JoinType(i))); }
+    update();
+    if (onPick) onPick(core::JoinType(m_type), side ? std::optional(core::JoinSide(m_side)) : std::nullopt, m_length->value());
 }
 void JoinPopup::keyPressEvent(QKeyEvent *e) {
-    if (e->key() == Qt::Key_Delete) return choose(4);
+    if (e->key() == Qt::Key_Delete && m_type >= 0) return choose(kDrop);
     if (e->key() == Qt::Key_Escape || e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { if (e->key() != Qt::Key_Escape && m_length->isModified()) m_length->commit(); close(); return; }
     Popup::keyPressEvent(e);
 }

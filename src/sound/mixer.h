@@ -67,7 +67,8 @@ private:
     std::shared_ptr<Source> source(const core::Layer &l);
     Source *ready(const Piece &p, std::int64_t from);
     void raw(const Piece &p, Source &s, std::int64_t at, float *out, int count);     // от начала клипа; вне клипа — тишина
-    void whole(const Piece &p, Source &s, std::int64_t at, float *out, int count);   // с эффектами
+    void whole(const Piece &p, Source &s, std::int64_t at, float *out, int count);   // с эффектами и переходами, что меняют сам звук
+    void effected(const Piece &p, Source &s, std::int64_t at, float *out, int count);
     void lane(const Lane &l, std::int64_t from, float *out, int count);
     void dry(const Lane &l, std::int64_t from, float *out, float *gain, int count);  // клипы без громкости; gain — их усиление
     void flow(const Lane &l, Flow &f, std::int64_t at, float *out, float *gain, int count);

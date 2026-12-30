@@ -1,5 +1,6 @@
 #include "mixer.h"
 #include "cross.h"
+#include "fadefx.h"
 #include "compound.h"
 #include "files.h"
 #include "frameindex.h"
@@ -25,6 +26,7 @@ struct Mixer::Source {
     Voicer voice;
     Chain better;                              // «Улучшить голос» — раньше всего остального
     Chain chain;
+    FadeFx fading;
     std::int64_t done = -1;                    // до какого отсчёта таймлайна сыграно
 
     static bool alike(const core::Clip &a, const core::Clip &b) {
@@ -313,6 +315,10 @@ void Mixer::raw(const Piece &p, Source &s, std::int64_t at, float *out, int coun
 }
 
 void Mixer::whole(const Piece &p, Source &s, std::int64_t at, float *out, int count) {
+    if (!FadeFx::needed(*p.clip)) return effected(p, s, at, out, count);
+    s.fading.pull(*p.clip, [&](std::int64_t a, float *o, int n) { for (int k = 0; k < n; k += kBlock) effected(p, s, a + k, o + std::size_t(k) * 2, std::min(kBlock, n - k)); }, at, out, count);
+}
+void Mixer::effected(const Piece &p, Source &s, std::int64_t at, float *out, int count) {
     const Chain::Read bettered = [&](std::int64_t a, float *o, int n) {
         if (p.better.empty()) raw(p, s, a, o, n);
         else s.better.pull(p.better, [&](std::int64_t t, float *to, int k) { raw(p, s, t, to, k); }, a, o, n, 0, !m_film || !(p.voice == VoiceLook()));       // «Чей голос» читает и назад: без памяти каждый шаг начинал бы разгон заново

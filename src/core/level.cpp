@@ -23,6 +23,10 @@ double fadeGain(double t, Fade shape) {
     case Fade::Smooth: return std::sin(t * kPi / 2);
     case Fade::Fast: return 1 - (1 - t) * (1 - t);
     case Fade::Slow: return t * t;
+    case Fade::Soft: return t * t * (3 - 2 * t);
+    case Fade::Muffled: return std::sin(t * kPi / 2);
+    case Fade::Echo: return std::sin(std::min(1., t * 1.6) * kPi / 2);         // само слово стихает раньше отзвука: src/sound/fadefx.cpp
+    case Fade::Tape: return std::sin(std::min(1., t * 4) * kPi / 2);           // громкость уходит только под самый конец
     case Fade::Even: break;
     }
     return t;

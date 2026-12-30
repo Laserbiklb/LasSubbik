@@ -51,7 +51,10 @@ JoinStill joinStill(const Project &p, const Clip &left, const JoinSpan &s) {
     return {a > frame ? a : 0, b > frame ? b : 0};
 }
 
-bool setJoin(Project &p, const Id &left, JoinType type, std::int64_t length) {
+bool sided(JoinType t) { return t == JoinType::Slide || t == JoinType::Wipe || t == JoinType::Whip || t == JoinType::Page; }
+JoinSide usualSide(JoinType t) { return t == JoinType::Page ? JoinSide::Left : JoinSide::Right; }
+
+bool setJoin(Project &p, const Id &left, JoinType type, std::int64_t length, std::optional<JoinSide> side) {
     const auto c = p.get<Clip>(left);
     const auto t = c ? p.get<Track>(c->track) : nullptr;
     const auto r = c ? nextTo(p, *c) : nullptr;
@@ -61,13 +64,14 @@ bool setJoin(Project &p, const Id &left, JoinType type, std::int64_t length) {
     const Grid g(p);
     Clip n = *c;
     n.joinTo = r->id;
+    n.joinSide = !sided(type) ? 0 : int(side ? *side : c->joinTo && c->joinType == int(type) ? JoinSide(c->joinSide) : usualSide(type));
     n.joinType = int(type);
     n.joinLength = g.time(std::clamp(g.nearest(length), least(g), top));
     p.put(std::move(n));
     return true;
 }
 
-namespace { void clear(Project &p, Clip c) { c.joinTo = {}; c.joinType = 0; c.joinLength = 0; p.put(std::move(c)); } }
+namespace { void clear(Project &p, Clip c) { c.joinTo = {}; c.joinType = c.joinSide = 0; c.joinLength = 0; p.put(std::move(c)); } }
 void dropJoin(Project &p, const Id &left) { if (const auto c = p.get<Clip>(left); c && c->joinTo) clear(p, *c); }
 
 void settleJoins(Project &p) {

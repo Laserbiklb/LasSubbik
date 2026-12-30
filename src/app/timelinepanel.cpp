@@ -1260,22 +1260,26 @@ QList<MenuItem> TimelinePanel::fadeItems(const std::vector<core::Id> &clips, boo
     const bool here = first && !cross && core::fadeSeen(*first, out);
     // Рядом встык другой звук — затухание может быть общим
     if (const auto other = first && clips.size() == 1 ? core::touching(m_project, *first, out) : nullptr) {
-        MenuItem m;
-        m.text = tx("fade.cross");
-        m.checked = bool(cross);
         const core::Clip &a = out ? *first : *other, &b = out ? *other : *first;
-        m.enabled = cross || core::crossRoom(m_project, a, b) >= core::kFlicks / 10;
-        if (!m.enabled) m.hint = tx("fade.cross.no");
-        m.run = [this, id = a.id] {
-            if (refuse && refuse()) return;
-            core::Project p = m_project;
-            if (core::setCross(p, id, core::kFlicks)) edit(std::move(p), "fade.cross");
-        };
-        l << m << MenuItem::separator();
+        for (const bool hush : {false, true}) {
+            MenuItem m;
+            m.text = tx(hush ? "fade.hush" : "fade.cross");
+            m.checked = cross && cross->hush == hush;
+            m.enabled = m.checked || core::crossRoom(m_project, a, b, hush) >= core::kFlicks / 10;
+            if (!m.enabled) m.hint = tx("fade.cross.no");
+            m.run = [this, id = a.id, hush, length = cross ? cross->length : core::kFlicks] {
+                if (refuse && refuse()) return;
+                core::Project p = m_project;
+                if (core::setCross(p, id, length, hush)) edit(std::move(p), hush ? "fade.hush" : "fade.cross");
+            };
+            l << m;
+        }
+        l << MenuItem::separator();
     }
-    for (const auto &[name, shape] : {std::pair{"fade.smooth.short", core::Fade::Smooth}, {"fade.even", core::Fade::Even}, {"fade.fast", core::Fade::Fast}, {"fade.slow", core::Fade::Slow}}) {
+    for (const auto &[name, shape] : {std::pair{"fade.smooth.short", core::Fade::Smooth}, {"fade.even", core::Fade::Even}, {"fade.fast", core::Fade::Fast}, {"fade.slow", core::Fade::Slow}, {"fade.soft", core::Fade::Soft}, {"fade.muffled", core::Fade::Muffled}, {"fade.echo", core::Fade::Echo}, {"fade.tape", core::Fade::Tape}}) {
+        if (shape == core::Fade::Echo && !out) continue;
         MenuItem m;
-        m.text = tx(name);
+        m.text = tx(shape == core::Fade::Tape && !out ? "fade.tape.in" : name);
         m.checked = here && (out ? first->fadeOutShape : first->fadeInShape) == shape;
         m.run = [change, out, shape = shape] { change(out ? "step.fade.out" : "step.fade.in", [out, shape](core::Clip &c) { core::putFade(c, out, shape); }); };
         l << m;

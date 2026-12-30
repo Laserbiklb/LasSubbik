@@ -10,8 +10,8 @@ namespace {
 struct Step { int kind[4]; float a[4], b[4], c[4]; };
 struct StepsArgs { int size[2], flip[2]; float unit[2], sharp; int count, last, unused[3]; Step steps[16]; };
 struct BoxArgs { int extent[2], down, whole; float part, share; int unused[2]; };
-struct JoinArgs { int frame[2], kind; float k; };
-static_assert(sizeof(StepsArgs) == 48 + 16 * 64 && sizeof(StepsArgs) <= Composer::kArgs && sizeof(BoxArgs) == 32 && sizeof(JoinArgs) == 16);
+struct JoinArgs { int frame[2], kind; float k; int side, unused[3]; };
+static_assert(sizeof(StepsArgs) == 48 + 16 * 64 && sizeof(StepsArgs) <= Composer::kArgs && sizeof(BoxArgs) == 32 && sizeof(JoinArgs) == 32);
 
 float pct(double v) { return float(v / 100); }
 
@@ -164,13 +164,22 @@ Composer::Image Composer::effects(const Image &picture, std::span<const Effect> 
     return now;
 }
 
-void Composer::join(const Image &c, const Image &from, const Place &a, const Image &to, const Place &b, Join kind, double part) {
+void Composer::join(const Image &c, const Image &from, const Place &a, const Image &to, const Place &b, Join kind, double part, int side) {
     if (!c) return;
-    const Image was = canvas(c.width, c.height, true), next = canvas(c.width, c.height, true);
+    Image was = canvas(c.width, c.height, true), next = canvas(c.width, c.height, true);
     if (!was || !next) return;
     add(was, from, a);
     add(next, to, b);
-    const JoinArgs args{{c.width, c.height}, int(kind), float(std::clamp(part, 0., 1.))};
+    const double k = std::clamp(part, 0., 1.);
+    if (kind == Join::Blur) {                      // оба размываются к середине, там один растворяется в другом
+        const double r = .06 * std::min(c.width, c.height) * std::sin(3.14159265358979323846 * k);
+        if (r >= .5) {
+            if (k < .75) was = blur(was, r);
+            if (k > .25) next = blur(next, r);
+            if (!was || !next) return;
+        }
+    }
+    const JoinArgs args{{c.width, c.height}, int(kind), float(k), std::clamp(side, 0, 3), {}};
     ID3D11ShaderResourceView *in[2]{was.view.Get(), next.view.Get()};
     const D3D11_RECT all{0, 0, c.width, c.height};
     pass(m_joined.Get(), c.target.Get(), all, all, &args, sizeof args, in, 2, true);

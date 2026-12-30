@@ -27,7 +27,8 @@ using Levels = std::vector<LevelPoint>;            // по порядку, на 
 Json levelsJson(const Levels &v);
 Levels parseLevels(const Json &j);
 
-enum class Fade { Smooth, Even, Fast, Slow };      // «Плавно (по мощности)», «Ровно», «Быстрее в начале», «Медленнее в начале»
+// «Плавно (по мощности)», «Ровно», «Быстрее в начале», «Медленнее в начале», «Мягко с двух сторон», «Глухо», «С эхом» (только в конце), «Остановка плёнки»
+enum class Fade { Smooth, Even, Fast, Slow, Soft, Muffled, Echo, Tape };
 double fadeGain(double t, Fade shape);             // t — доля пути от тишины к полному звуку
 struct Fades { std::int64_t in = 0, out = 0; };
 Fades fadesOf(const Clip &c);                      // не помещаются — оба короче в одной доле

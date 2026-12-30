@@ -80,7 +80,7 @@ public:
     // Почти гауссово; радиус — в единицах, где меньшая сторона картинки 1080
     Image blur(const Image &picture, double radius);
     // Переход: оба клипа ставятся на свои места, part — доля от 0 до 1
-    void join(const Image &canvas, const Image &from, const Place &a, const Image &to, const Place &b, Join kind, double part);
+    void join(const Image &canvas, const Image &from, const Place &a, const Image &to, const Place &b, Join kind, double part, int side = 0);
     // Холст на экран или в 8 бит: вписан в прямоугольник
     void show(const Image &canvas, ID3D11RenderTargetView *target, const D3D11_RECT &r);
     // Готовый кадр для кэша: 10 бит на цвет, 32 бита на точку. Ждёт видеокарту — звать не из потока просмотра

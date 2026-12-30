@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 // Маленькие окна таймлайна: «Своя кривая» (лист WinKeyCurve) и переход между клипами (WinCtxTrans).
 #include "anim.h"
 #include "dialog.h"
@@ -26,15 +27,17 @@ private:
     bool m_kept = false;
 };
 
+// Виды перехода картинками, сторона, длительность. Выбрали — видно сразу, окошко остаётся
 class JoinPopup : public Popup {
 public:
-    JoinPopup(core::JoinType type, double seconds, double most, QWidget *parent);
+    JoinPopup(int type, int side, double seconds, double most, QWidget *parent);       // type −1 — перехода ещё нет
     void popupAt(const QPoint &at);
     NumberField *length() const { return m_length; }
-    std::function<void(core::JoinType)> onType;
+    std::function<void(core::JoinType, std::optional<core::JoinSide>, double seconds)> onPick;
     std::function<void(double seconds)> onLength;
     std::function<void()> onDrop;
-    void choose(int row);                                      // 0…3 — вид, 4 — убрать
+    void choose(int row);                                      // вид, дальше четыре стороны, последнее — убрать
+    static constexpr int kSides = core::kJoins, kDrop = core::kJoins + 4;
 
 protected:
     void paintEvent(QPaintEvent *e) override;
@@ -46,10 +49,10 @@ protected:
 private:
     QRect row(int i) const;
     int at(const QPoint &p) const;
-    core::JoinType m_type;
+    int m_type, m_side;
     NumberField *m_length;
     int m_hot = -1;
 };
-void drawJoin(QPainter &p, const QRectF &r, core::JoinType t);     // картинка вида 28×18
+void drawJoin(QPainter &p, const QRectF &r, core::JoinType t);     // картинка вида 96×54
 QString joinName(core::JoinType t);
 void drawEase(QPainter &p, const QRectF &r, core::Ease e, const QColor &c);        // значок плавности 18×18

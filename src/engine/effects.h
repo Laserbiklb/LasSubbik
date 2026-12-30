@@ -27,6 +27,6 @@ struct Effect {
     std::int64_t frame = 0;
     std::shared_ptr<const Lut> lut;
 };
-enum class Join { Dissolve, Black, Slide, Wipe };
+enum class Join { Dissolve, Black, Slide, Wipe, White, Blur, ZoomIn, ZoomOut, Turn, Circle, Clock, Blinds, Mosaic, Glitch, Whip, Page };      // порядок — как у core::JoinType
 
 }  // namespace engine

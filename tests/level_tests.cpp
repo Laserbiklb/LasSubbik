@@ -36,7 +36,7 @@ static void decibel() {
 
 static void fades() {
     CHECK(fadeGain(.5, Fade::Even) == .5 && close(fadeGain(.5, Fade::Smooth), std::sqrt(.5)) && fadeGain(.5, Fade::Fast) == .75 && fadeGain(.5, Fade::Slow) == .25);
-    for (const Fade f : {Fade::Smooth, Fade::Even, Fade::Fast, Fade::Slow}) CHECK(close(fadeGain(0, f), 0) && close(fadeGain(1, f), 1) && close(fadeGain(7, f), 1));
+    for (const Fade f : {Fade::Smooth, Fade::Even, Fade::Fast, Fade::Slow, Fade::Soft, Fade::Muffled, Fade::Echo, Fade::Tape}) CHECK(close(fadeGain(0, f), 0) && close(fadeGain(1, f), 1) && close(fadeGain(7, f), 1));
     Clip c = clip(1);
     newFades(c);
     CHECK(c.fadeIn == kFlicks / 100 && c.fadeOut == kFlicks / 100);
@@ -211,7 +211,7 @@ static void project() {
     CHECK(std::static_pointer_cast<const ProjectSettings>(readObject(Kind::Settings, s.json()))->volume == .5);
     CHECK(Json::parse(R"({"id":"00000000000000030000000000000001","length":5,"levels":[[9,1,77],[3,2],[9,4],[1],"x"],"fadeInShape":99,"channels":-4})", j));
     const auto old = std::static_pointer_cast<const Clip>(readObject(Kind::Clip, j));
-    CHECK(old && old->volume == 1 && old->fadeIn == 0 && !old->off && old->levels.size() == 2 && old->levels[0].at == 3 && old->levels[1].db == 1 && old->fadeInShape == Fade::Slow && old->channels == Channels::Both);
+    CHECK(old && old->volume == 1 && old->fadeIn == 0 && !old->off && old->levels.size() == 2 && old->levels[0].at == 3 && old->levels[1].db == 1 && old->fadeInShape == Fade::Tape && old->channels == Channels::Both);
 
     // Выключенный клип не слышен и на выключенной дорожке не показывается; дорожки без звука — только по просьбе
     Project q;
