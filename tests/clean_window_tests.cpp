@@ -298,7 +298,7 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
     if (menu) {
         QStringList names;
         for (const MenuItem &i : menu->items()) if (!i.line) names << i.text;
-        CHECK(names == QStringList({"Чем закрыть", "Ехать за маской", "Прочитать текст в рамке…", "Форма", "Дублировать", "Удалить"}));
+        CHECK(names == QStringList({"Чем закрыть", "Ехать за маской", "Прочитать текст в рамке…", "Форма", "Дублировать", "На весь ролик", "Удалить"}));
         for (const MenuItem &i : menu->items()) if (i.text == "Дублировать") { const auto run = i.run; menu->close(); run(); break; }
     }
     CHECK(masks().size() == 3 && title() == "Дублирование");

@@ -78,7 +78,7 @@ static void work(MainWindow &w, const QString &dir, const QString &models) {
     now().each<Clip>([&](const Clip &c) { (now().get<Track>(c.track)->type == int(TrackType::Audio) ? sound : film) = c.id; });
     t.setPicked({film, sound});
     QTest::qWait(60);
-    CHECK(button() && button()->isEnabled() && w.sound().hint() == "Звук разделится на две дорожки: «Голос» и «Фон». Исходный файл не меняется");
+    CHECK(button() && button()->isEnabled() && w.sound().hint() == "«Отделить голос от музыки» разложит звук на две дорожки: «Голос» и «Фон». Исходный файл не меняется");
     if (!button()) return;
     shot(w, "Голос-кнопка");
     // Моделей нет — вопрос с размером

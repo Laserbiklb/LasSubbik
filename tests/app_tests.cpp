@@ -4,6 +4,7 @@
 #include "keywindows.h"
 #include "coverwindow.h"
 #include "decortab.h"
+#include "animpopup.h"
 #include "cuelist.h"
 #include "spellwindow.h"
 #include "settingspages.h"
@@ -254,6 +255,28 @@ static void controls() {
 }
 
 // Вкладка «Звук» без окна: снимки для сверки с листами Sound*
+// Второй щелчок по списку закрывает окошко анимаций и заново его не открывает
+static void pressTwice() {
+    QWidget w;
+    w.resize(500, 300);
+    auto *box = new ComboBox("Анимация", {"Нет"}, 0, &w);
+    box->setGeometry(300, 100, 160, 28);
+    QPointer<AnimPopup> pop;
+    int opened = 0;
+    box->onOpen = [&] { ++opened; pop = new AnimPopup(&w, core::CueStyle()); pop->setAttribute(Qt::WA_DeleteOnClose); pop->openAt(box); };
+    w.show();
+    CHECK(QTest::qWaitForWindowExposed(&w));
+    const auto press = [&] { QTest::mouseClick(w.windowHandle(), Qt::LeftButton, {}, box->geometry().center()); QTest::qWait(80); };
+    press();
+    CHECK(opened == 1 && pop && pop->isVisible());
+    press();
+    CHECK(opened == 1 && (!pop || !pop->isVisible()));
+    QTest::qWait(600);
+    press();
+    CHECK(opened == 2 && pop && pop->isVisible());
+    if (pop) pop->close();
+}
+
 static void soundPanels(const QDir &d) {
     using namespace core;
     QTemporaryDir dir;
@@ -1759,6 +1782,7 @@ int main(int argc, char **argv) {
     strings();
     shadows();
     controls();
+    pressTwice();
     grayText();
     if (argc > 1) {
         const QDir d(QString::fromLocal8Bit(argv[1]));

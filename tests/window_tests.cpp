@@ -115,7 +115,11 @@ static void tidy(MainWindow &w) {
     for (int i = 1; i < top.size(); ++i) CHECK(top[i].left() > top[i - 1].right() && top[i].right() < w.width());
     for (const Panel p : {Panel::Left, Panel::Right})
         for (QWidget *c : w.panel(p)->findChildren<QWidget *>())
-            if (c->isVisible() && c->focusPolicy() != Qt::NoFocus) CHECK(QRect(0, 0, w.panel(p)->width(), 9999).contains(QRect(c->mapTo(w.panel(p), QPoint()), QSize(c->width(), 1))) || c->mapTo(w.panel(p), QPoint()).y() < 0);
+            if (c->isVisible() && c->focusPolicy() != Qt::NoFocus) {
+                const QPoint at = c->mapTo(w.panel(p), QPoint());
+                if (at.y() >= 0 && (at.x() < 0 || at.x() + c->width() > w.panel(p)->width())) std::printf("за краем панели: %s «%s», x %d, ширина %d, панель %d\n", c->metaObject()->className(), qPrintable(c->accessibleName()), at.x(), c->width(), w.panel(p)->width());
+                CHECK(QRect(0, 0, w.panel(p)->width(), 9999).contains(QRect(c->mapTo(w.panel(p), QPoint()), QSize(c->width(), 1))) || at.y() < 0);
+            }
     QList<QRect> strip;
     for (QWidget *c : w.timeline()->strip()->findChildren<QWidget *>(Qt::FindDirectChildrenOnly))
         if (c->isVisible() && c->focusPolicy() != Qt::NoFocus) strip << c->geometry();
@@ -129,7 +133,7 @@ static void sizes(MainWindow &w) {
         if (s.width() > a.width() + 20 || s.height() > a.height() + 20) continue;
         size(w, s.width(), s.height());
         for (int i = 0; i < kPanels; ++i) CHECK(inWindow(w, w.panel(Panel(i))) == expected(w, Panel(i)));
-        for (const Tab t : {Tab::Subs, Tab::Decor}) { w.setTab(t); tidy(w); }
+        for (const Tab t : {Tab::Subs, Tab::Decor}) { w.setTab(t); QTest::qWait(30); tidy(w); }
         w.setTab(Tab::Subs);
         save(w, qPrintable(QString("size%1").arg(s.width())));
     }

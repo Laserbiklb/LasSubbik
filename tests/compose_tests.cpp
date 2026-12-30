@@ -730,7 +730,7 @@ static void joins(Card &card) {
             CHECKF(!bad && hole < 1, name);
             if (k == 0) CHECKF(from < 1.5, name);
             if (k == 1) CHECKF(to < 1.5, name);
-            if (k > 0 && k < 1) CHECKF(from > 20 && to > 20, name);
+            if (k > 0 && k < 1) CHECKF(from > (kind == int(Join::Mosaic) ? 5 : 20) && to > 20, name);      // мозаика плавного кадра в начале почти не видна
         }
     }
     CHECK(SUCCEEDED(c.error()));

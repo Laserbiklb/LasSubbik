@@ -45,7 +45,7 @@ public:
 private:
     Error lock(const fs::path &file, std::string &owner);
     static Error moveData(const fs::path &from, const fs::path &to, const Id &project);
-    void dropOld(const fs::path &folder);          // прежняя папка данных; пока файлы заняты — подождать
+    void dropOld(const fs::path &folder, bool whole = false);          // прежняя папка данных; пока файлы заняты — подождать
     const fs::path m_data;
     const std::string m_app;
     Post m_post;

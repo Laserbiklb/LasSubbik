@@ -246,6 +246,12 @@ check('поставили снова — «Данные» вернулись в 
 put(mods + '\\lama\\package.json', '{}')
 run(line); s = wait(bye, 60); time.sleep(1); off(37, 211); shot(s[0], '9-nastroyki.png'); off(352, 331)
 check('удаляется вместе с настройками', bool(wait(lambda: not os.path.exists(own) and not os.path.exists(left_) and not ours(), 60)), f'{os.path.exists(R)} {os.path.exists(D)} {str(tree(left_, 1))[:400] if os.path.exists(left_) else str(ours())}')
+if os.path.exists(left_):                       # кто и почему держит папку
+    import subprocess
+    for d, ds, fs in os.walk(left_): print('осталось:', d, ds, fs)
+    for x in (left_, os.path.dirname(left_)): print(subprocess.run(['icacls', x], capture_output=True, text=True, encoding='cp866', errors='replace').stdout)
+    try: os.rmdir(left_); print('сейчас папка удалилась сама')
+    except OSError as e: print('и сейчас не удаляется:', e)
 time.sleep(1); check('модели без галочки остались, чужое на месте', os.path.exists(mods + '\\lama\\package.json') and os.path.exists(mods + '\\фото\\1.jpg') and os.path.exists(alien + '\\foto.jpg'))
 if bye(): off(430, 331)
 shutil.rmtree(shelf, ignore_errors=True)

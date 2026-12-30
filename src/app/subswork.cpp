@@ -91,7 +91,7 @@ void MainWindow::makeSubs() {
     m_cues->onLive = [this](const core::Id &id, const core::RichText &t) {
         core::Project p = m_workspace->project();
         const auto was = id ? p.get<core::Cue>(id) : nullptr;
-        if (!id) { if (m_cuesLive) m_player->showLive(p); m_cuesLive = false; return; }
+        if (!id) { if (m_cuesLive) { m_player->showLive(p); showGrips(p); } m_cuesLive = false; return; }
         if (!was) return;
         const bool placed = videoText() && m_look && m_look->placed && m_look->placed();
         if (placed) {
@@ -102,6 +102,7 @@ void MainWindow::makeSubs() {
             p.put(std::move(c));
         } else if (!t.text.empty()) { core::Cue c = *was; c.text = t.text; c.words = t.words.empty() ? core::Json() : core::toJson(t.words); p.put(std::move(c)); }
         m_player->showLive(p, m_player->cursor());
+        showGrips(p);                                          // рамка — по тому, что набрано
         m_cuesLive = true;
     };
     m_cues->onTime = [this](const core::Id &id, std::int64_t a, std::int64_t b) {

@@ -115,19 +115,19 @@ Error Session::moveData(const fs::path &from, const fs::path &to, const Id &proj
 }
 
 // Просмотр ещё держит прежние файлы открытыми и отпустит их, когда узнает о новой папке
-void Session::dropOld(const fs::path &folder) {
+void Session::dropOld(const fs::path &folder, bool whole) {
     if (m_sweeper.joinable()) m_sweeper.join();
-    m_sweeper = std::thread([this, folder] {
+    m_sweeper = std::thread([this, folder, whole] {
         while (dataHeld()) { if (m_leaving) return; std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
         for (int i = 0; i < 100; ++i) {
             std::error_code ec;
-            // Журнал уберёт он сам
+            // Журнал уберёт он сам; проект закрыт (whole) — убирать больше некому
             std::vector<fs::path> old;
-            for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) if (!isJournal(it->path())) old.push_back(it->path());
+            for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) if (whole || !isJournal(it->path())) old.push_back(it->path());
             bool all = true;
             for (const fs::path &p : old) { fs::remove_all(p, ec); all = all && !ec; }
             if (all) { fs::remove(folder, ec); return; }
-            if (m_leaving) return;
+            if (m_leaving && (!whole || i > 5)) return;
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     });
@@ -216,7 +216,7 @@ void Session::close() {
     const fs::path own = m_file.empty() ? m_data / m_meta.project.text() : fs::path();
     m_journal.finish();
     std::error_code ec;
-    if (!own.empty()) { fs::remove_all(own, ec); if (ec) dropOld(own); }    // просмотр ещё держит запись — уберём чуть позже
+    if (!own.empty()) { fs::remove_all(own, ec); if (ec) dropOld(own, true); }    // просмотр ещё держит запись — уберём чуть позже
     create();
 }
 

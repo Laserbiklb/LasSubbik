@@ -1394,7 +1394,7 @@ static void soundTab(MainWindow &w, Settings &) {
     const auto &doc = w.workspace().session().doc;
     const auto now = [&]() -> const core::Project & { return w.workspace().project(); };
     const auto title = [&] { const auto &x = doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
-    const auto settle = [] { QTest::qWait(60); };
+    const auto settle = [] { QTest::qWait(160); };      // панель справа обновляется не чаще 15 раз в секунду
     const std::size_t steps = doc.state().pos;
     w.setTab(Tab::Sound);
     t.setPicked({});
@@ -1561,7 +1561,7 @@ static void soundTab(MainWindow &w, Settings &) {
 
 // Вкладок четыре, все посередине; «Ставить точку при каждой правке» и микрофон — среди инструментов
 static void fourTabs(MainWindow &w, Settings &) {
-    const auto settle = [] { QTest::qWait(60); };
+    const auto settle = [] { QTest::qWait(160); };      // панель справа обновляется не чаще 15 раз в секунду
     const auto middle = [&] { QRect r = w.tabButton(0)->geometry(); for (int i = 1; i < kTabs; ++i) r |= w.tabButton(i)->geometry(); return r.center().x(); };
     // Посередине, а в узком окне — левее, чтобы поместилось имя проекта
     CHECK(kTabs == 4 && (w.width() < 1200 ? middle() <= w.width() / 2 + 2 : std::abs(middle() - w.width() / 2) <= 2));
@@ -1584,7 +1584,7 @@ static void effectWindows(MainWindow &w, Settings &s) {
     const auto &doc = w.workspace().session().doc;
     const auto now = [&]() -> const core::Project & { return w.workspace().project(); };
     const auto title = [&] { const auto &x = doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
-    const auto settle = [] { QTest::qWait(60); };
+    const auto settle = [] { QTest::qWait(160); };      // панель справа обновляется не чаще 15 раз в секунду
     const std::size_t steps = doc.state().pos;
     w.setTab(Tab::Sound);
     core::Id track;
@@ -1920,7 +1920,7 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     const auto now = [&]() -> const core::Project & { return w.workspace().project(); };
     const auto title = [&] { const auto &x = w.workspace().session().doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
     const auto pos = [&] { return w.workspace().session().doc.state().pos; };
-    const auto settle = [] { QTest::qWait(60); };
+    const auto settle = [] { QTest::qWait(160); };      // панель справа обновляется не чаще 15 раз в секунду
     const auto sec = [](double x) { return std::int64_t(std::llround(x * double(core::kFlicks))); };
     core::Id film, sound;
     now().each<core::Clip>([&](const core::Clip &c) { (now().get<core::Track>(c.track)->type == int(core::TrackType::Video) ? film : sound) = c.id; });
@@ -2316,7 +2316,7 @@ static void compounds(engine::Engine &engine, const QString &dir) {
     const auto now = [&]() -> const core::Project & { return w.workspace().project(); };
     const auto title = [&] { const auto &x = w.workspace().session().doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
     const auto sec = [](double x) { return std::int64_t(std::llround(x * double(core::kFlicks))); };
-    const auto settle = [] { QTest::qWait(60); };
+    const auto settle = [] { QTest::qWait(160); };      // панель справа обновляется не чаще 15 раз в секунду
     const auto clips = [&] { return int(now().table(core::Kind::Clip).size()); };
     const auto exact = [&](std::int64_t at) { return until([&] { const auto z = p.stage().stats(); return z.exact && z.frame == p.grid().frame(at); }); };
     p.go(sec(1), false);
@@ -2871,6 +2871,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         c.setPosition(7); c.setPosition(14, QTextCursor::KeepAnchor);
         e->field()->setTextCursor(c);
         CHECK(w.look()->lettersOn() && e->field()->marked(CueField::Italic) && !e->field()->marked(CueField::Bold));
+        QTest::qWait(30);                                      // панель собралась заново: теперь она о буквах
         CHECK(w.look()->control<ComboBox>("Жирный и курсив") && w.look()->control<ComboBox>("Жирный и курсив")->current() == 2);
         if (auto *weight = w.look()->control<ComboBox>("Жирный и курсив")) weight->setCurrent(3);
         CHECK(e->field()->marked(CueField::Bold) && list.editor() == e && e->field()->hasFocus() && e->field()->textCursor().selectedText() == "реплика");
@@ -2893,6 +2894,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         type(e->field(), " <b>");
         QTest::keyClick(e->field(), Qt::Key_Return, Qt::ShiftModifier);
         type(e->field(), "две");
+        if (list.rectAt(0).height() <= 130) std::printf("строка с правкой: высота %d\n", list.rectAt(0).height());
         CHECK(list.rectAt(0).height() > 130);
         QTest::keyClick(e->field(), Qt::Key_Return);
         QTest::qWait(60);
@@ -3275,7 +3277,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             take("Qwerc");
             if (f) f->close();
             CHECK(until([&] { return styleAt(one).face == "Qwerc"; }) && doc.state().pos == at + 1);
-            // Слова: шрифт — выделенным, без примерки
+            // Слова: шрифт — выделенным, примерка на видео есть и у них
             list.edit(one);
             CHECK(list.editor());
             if (CueEditor *e = list.editor()) {
@@ -3286,7 +3288,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
                 CHECK(look.lettersOn() && look.onFonts);
                 look.onFonts();
                 f = w.fontWindow();
-                CHECK(f && !f->video()->isVisible() && list.editor() == e);
+                CHECK(f && f->video()->isVisible() && list.editor() == e);
                 if (f) { save(*f, "окно_шрифты_слов"); f->setCurrent("Impact"); f->applyButton()->click(); }
                 QTest::qWait(30);
                 CHECK(!f && list.editor() == e);
@@ -3743,7 +3745,13 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             };
             press();
             CHECK(look.anims() && look.anims()->isVisible());
+            const QPointer<QWidget> before = look.anims();
             press();
+            if (look.anims() && look.anims()->isVisible()) {
+                const auto *c = look.control<ComboBox>("Анимация");
+                const QRect b(look.anims()->mapToGlobal(look.anims()->body().topLeft()), look.anims()->body().size()), k(c->mapToGlobal(QPoint()), c->size());
+                std::printf("окошко анимаций: %s, %d,%d %dx%d, список %d,%d %dx%d, впереди %d\n", before == look.anims() ? "то же" : "новое", b.x(), b.y(), b.width(), b.height(), k.x(), k.y(), k.width(), k.height(), QApplication::activePopupWidget() == look.anims());
+            }
             CHECK(!look.anims() || !look.anims()->isVisible());
             QTest::qWait(500);                                 // дальше — отдельный щелчок, а не двойной
             press();
@@ -3751,8 +3759,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             if (look.anims()) look.anims()->close();
             QTest::qWait(60);
             // Мимо полей панели и по серому: реплика остаётся выбранной
-            auto *page = look.right();
-            QTest::mouseClick(w.windowHandle(), Qt::LeftButton, {}, page->mapTo(&w, QPoint(3, page->height() - 6)));
+            QTest::mouseClick(w.windowHandle(), Qt::LeftButton, {}, w.panel(Panel::Right)->mapTo(&w, QPoint(3, w.panel(Panel::Right)->height() - 6)));      // страница длиннее панели и листается
             QTest::qWait(30);
             CHECK(w.timeline()->picked() == core::Picked{one});
             a = open();
@@ -3793,7 +3800,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         CHECK(a->tiles().last()->geometry().bottom() <= a->tiles().last()->parentWidget()->height());
         save(*a, "анимации_появление_низ");
         a->parts()->setCurrent(1);
-        CHECK(a->tiles().size() == 26 && a->tiles()[2]->accessibleName() == "По вертикали" && a->tiles()[0]->on() && !a->field()->isEnabled());
+        CHECK(a->tiles().size() == 26 && a->tiles()[2]->accessibleName() == "Вниз" && a->tiles()[0]->on() && !a->field()->isEnabled());
         QTest::mouseClick(tile(a, "Плавно"), Qt::LeftButton);
         CHECK(title() == "Исчезание надписи" && style(one).out == int(E::Fade) && style(one).in == int(E::Up));
         save(*a, "анимации_исчезание");
@@ -3874,11 +3881,11 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         until([&] { return menus().size() > before; }, 2000);
         Menu *m = nullptr;
         for (Menu *k : menus()) if (k->parentWidget() == arrow) m = k;
-        if (!m || m->items().size() != 17) {
+        if (!m || m->items().size() != 19) {
             std::printf("меню: было %d, стало %d, окно впереди %d, фокус %s\n", int(before), int(menus().size()), w.isActiveWindow(), QApplication::focusWidget() ? QApplication::focusWidget()->metaObject()->className() : "нет");
             for (Menu *k : menus()) std::printf("  меню у %s, строк %d, первая «%s»\n", k->parentWidget() ? k->parentWidget()->metaObject()->className() : "никого", int(k->items().size()), k->items().isEmpty() ? "" : qPrintable(k->items()[0].text));
         }
-        CHECK(m && m->items().size() == 17 && m->items().last().text == "Сохранить…" && m->items().last().enabled && m->items()[1].enabled && m->items()[1].checked);
+        CHECK(m && m->items().size() == 19 && m->items().last().text == "Сохранить…" && m->items().last().enabled && m->items()[1].enabled && m->items()[1].checked);
         if (m) { save(*m, "меню_субтитры"); m->close(); }
         QTest::qWait(60);
     }
