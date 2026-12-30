@@ -43,7 +43,7 @@ private:
     core::AnimPart part() const { return core::AnimPart(m_parts->current()); }
     core::CueStyle m_style;
     const bool m_picture;
-    QPoint m_box;                                              // левый верхний угол списка на экране
+    QRect m_box;                                               // список на экране
     int m_scroll = 0, m_grab = -1;
     Segmented *m_parts;
     QWidget *m_clip;

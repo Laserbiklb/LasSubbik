@@ -258,9 +258,9 @@ static void controls() {
 // Второй щелчок по списку закрывает окошко анимаций и заново его не открывает
 static void pressTwice() {
     QWidget w;
-    w.resize(500, 300);
+    w.resize(780, 300);
     auto *box = new ComboBox("Анимация", {"Нет"}, 0, &w);
-    box->setGeometry(300, 100, 160, 28);
+    box->setGeometry(600, 100, 160, 28);
     QPointer<AnimPopup> pop;
     int opened = 0;
     box->onOpen = [&] { ++opened; pop = new AnimPopup(&w, core::CueStyle()); pop->setAttribute(Qt::WA_DeleteOnClose); pop->openAt(box); };
@@ -275,6 +275,43 @@ static void pressTwice() {
     press();
     CHECK(opened == 2 && pop && pop->isVisible());
     if (pop) pop->close();
+    // Надпись посередине: окошко рядом с ней, но на свой список не заходит
+    const QRect area = w.screen()->availableGeometry(), list(box->mapToGlobal(QPoint()), box->size());
+    for (const int x : {60, 200, 400}) for (const int wide : {100, 300, 700}) {
+        AnimPopup a(&w, core::CueStyle());
+        a.avoid = {area.left() + x, area.top() + area.height() / 2 - 20, wide, 40};
+        a.openAt(box);
+        const QRect at(a.mapToGlobal(a.body().topLeft()), a.body().size());
+        if (at.intersects(list) || !area.contains(at)) std::printf("окошко %d,%d %dx%d, список %d,%d, экран %d,%d %dx%d\n", at.x(), at.y(), at.width(), at.height(), list.x(), list.y(), area.x(), area.y(), area.width(), area.height());
+        CHECK(!at.intersects(list) && area.contains(at));
+        a.close();
+    }
+}
+
+// Видео на запертой дорожке: числа видны, но не меняются; отперли — меняются
+static void shutVideo() {
+    using namespace core;
+    QTemporaryDir dir;
+    Settings s(dir.path());
+    SidePanel right(false);
+    right.setAttribute(Qt::WA_DontShowOnScreen);
+    right.resize(300, 431);
+    right.setTab(Tab::Decor);
+    right.show();
+    ProTab a(right, s, nullptr);
+    Project p;
+    Media m; m.id = {4, 1}; m.type = int(MediaType::Video); m.path = "C:/к/видео.mp4"; m.duration = 4 * kFlicks; p.put(m);
+    Track t; t.id = {2, 1}; t.type = int(TrackType::Video); p.put(t);
+    Clip c; c.id = {3, 1}; c.track = t.id; c.media = m.id; c.length = 4 * kFlicks; p.put(c);
+    const auto shown = [&](bool shut) {
+        Track x = t; x.locked = shut; p.put(x);
+        a.show(p, {c.id}, kFlicks);
+        QTest::qWait(60);
+        const auto *f = a.control<NumberField>("Размер");
+        CHECK(f != nullptr);
+        CHECK(f && f->isEnabled() == !shut);
+    };
+    for (const bool shut : {false, true, false, true}) shown(shut);
 }
 
 static void soundPanels(const QDir &d) {
@@ -1782,6 +1819,7 @@ int main(int argc, char **argv) {
     strings();
     shadows();
     controls();
+    shutVideo();
     pressTwice();
     grayText();
     if (argc > 1) {

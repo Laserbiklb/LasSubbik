@@ -243,6 +243,7 @@ run(START); w = wait(big, 60); time.sleep(1)
 if w: close(w[0])
 wait(lambda: not procs(), 20)
 check('поставили снова — «Данные» вернулись в папку программы', code == 0 and mods.replace('\\', '\\\\') in read(R + '\\settings.json') and not os.path.exists(left_) and os.path.normcase(noted()) == os.path.normcase(R), f'код {code}, {noted()}')
+shutil.rmtree(R + '\\Модели', ignore_errors=True)       # осталась от прежних проверок: модели без галочки не стираются, и папка ждала бы вместе с ними
 put(mods + '\\lama\\package.json', '{}')
 run(line); s = wait(bye, 60); time.sleep(1); off(37, 211); shot(s[0], '9-nastroyki.png'); off(352, 331)
 check('удаляется вместе с настройками', bool(wait(lambda: not os.path.exists(own) and not os.path.exists(left_) and not ours(), 60)), f'{os.path.exists(R)} {os.path.exists(D)} {str(tree(left_, 1))[:400] if os.path.exists(left_) else str(ours())}')

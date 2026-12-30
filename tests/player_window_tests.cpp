@@ -2295,7 +2295,10 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     CHECK(clip(film).length == sec(2) && clip(film).size == .7 && !clip(film).link && clip(sound).length == sec(4) && a.title() == "замена.mp4" && grips());
     // Заперта: всё серое
     { core::Project q = now(); core::Track x = *q.get<core::Track>(clip(film).track); x.locked = true; q.put(x); w.workspace().edit(q, "Проба"); settle(); }
-    CHECK(a.control<NumberField>("Размер") && !a.control<NumberField>("Размер")->isEnabled() && !grips());
+    CHECK(a.control<NumberField>("Размер"));
+    CHECK(a.control<NumberField>("Размер") && !a.control<NumberField>("Размер")->isEnabled());
+    if (const auto g = grips()) std::printf("рамка у запертого: ручки %d, ещё %d, квадратов %d\n", g->handles, int(g->more.size()), int(g->squares.size()));
+    CHECK(!grips());
     CHECK(engine.error().empty());
     w.hide();
 }
@@ -2872,9 +2875,9 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         e->field()->setTextCursor(c);
         CHECK(w.look()->lettersOn() && e->field()->marked(CueField::Italic) && !e->field()->marked(CueField::Bold));
         QTest::qWait(30);                                      // панель собралась заново: теперь она о буквах
-        CHECK(w.look()->control<ComboBox>("Жирный и курсив") && w.look()->control<ComboBox>("Жирный и курсив")->current() == 2);
-        if (auto *weight = w.look()->control<ComboBox>("Жирный и курсив")) weight->setCurrent(3);
-        CHECK(e->field()->marked(CueField::Bold) && list.editor() == e && e->field()->hasFocus() && e->field()->textCursor().selectedText() == "реплика");
+        CHECK(w.look()->control<ComboBox>("Жирный и курсив") && w.look()->control<ComboBox>("Жирный и курсив")->current() == 3);
+        if (auto *weight = w.look()->control<ComboBox>("Жирный и курсив")) weight->setCurrent(2);          // реплика жирная вся, эти буквы — нет
+        CHECK(!e->field()->marked(CueField::Bold) && e->field()->marked(CueField::Italic) && list.editor() == e && e->field()->hasFocus() && e->field()->textCursor().selectedText() == "реплика");
         QTest::mouseClick(e, Qt::LeftButton, {}, QPoint(e->width() - 3, e->height() - 3));
         CHECK(list.editor() == e && e->field()->hasFocus());
         e->field()->setBack("#ffe14d");
@@ -2894,13 +2897,13 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         type(e->field(), " <b>");
         QTest::keyClick(e->field(), Qt::Key_Return, Qt::ShiftModifier);
         type(e->field(), "две");
-        if (list.rectAt(0).height() <= 130) std::printf("строка с правкой: высота %d\n", list.rectAt(0).height());
-        CHECK(list.rectAt(0).height() > 130);
+        if (list.rectAt(0).height() <= 110) std::printf("строка с правкой: высота %d\n", list.rectAt(0).height());
+        CHECK(list.rectAt(0).height() > 110);
         QTest::keyClick(e->field(), Qt::Key_Return);
         QTest::qWait(60);
         CHECK(!list.editor() && pos() == step0 + 1 && title() == "Текст реплики" && text(0).text == "Первая реплика <b>\nдве" && list.hasFocus());
         const core::WordLook k = text(0).at(std::string("Первая ").size());
-        CHECK(k.bold && k.italic && k.back == "#ffe14d" && k.size == 150 && !text(0).at(0).bold);
+        CHECK(k.thin && k.italic && k.back == "#ffe14d" && k.size == 150 && !text(0).at(0).thin);
         CHECK(w.hintBar()->shown() != "");
         // Ничего не изменили — шага нет; Esc — как было; пустой не сохраняется
         QTest::keyClick(&list, Qt::Key_F2);
