@@ -1,4 +1,5 @@
 #include "popup.h"
+#include "motion.h"
 #include <QApplication>
 #include <QHelpEvent>
 #include <QKeyEvent>
@@ -83,6 +84,10 @@ void Popup::paintEvent(QPaintEvent *) {
 namespace { quint64 g_closedBy = 0; QPointer<QWidget> g_pressed, g_opener; }
 void Popup::pressed(QWidget *button) { g_pressed = button; }
 bool Popup::closedBy(const QMouseEvent *e, const QWidget *button) { return e->timestamp() && e->timestamp() == g_closedBy && g_opener == button; }
+void Popup::setVisible(bool on) {
+    if (on != isVisible() && isWindow() && !m_aside) { if (on) motion::appear(this, m_from); else motion::leave(this); }
+    QWidget::setVisible(on);
+}
 void Popup::showEvent(QShowEvent *e) { if (!m_aside && !m_opener) m_opener = std::exchange(g_pressed, nullptr); QWidget::showEvent(e); }
 
 void Popup::mousePressEvent(QMouseEvent *e) {
@@ -97,6 +102,7 @@ namespace { constexpr int kRow = 28, kPad = 5, kLineRow = 11; }
 
 Menu::Menu(QWidget *parent) : Popup(parent, parent && qobject_cast<Menu *>(parent) ? Qt::ToolTip : Qt::Popup) {
     m_parentMenu = qobject_cast<Menu *>(parent);
+    m_from = {0, -5};
 }
 
 QRect Menu::itemRect(int i) const {

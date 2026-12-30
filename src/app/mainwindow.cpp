@@ -683,6 +683,7 @@ void MainWindow::makeTop() {
     m_undo = tool("undo", tx("menu.undo"));
     m_redo = tool("redo", tx("menu.redo"));
     m_dot = new Dot(m_top);
+    m_plate = new TabPlate({m_tabs.begin(), m_tabs.end()}, m_top);
     m_render = new Button(Button::Primary, tx("top.render"), {}, m_top);
     m_render->setBright();
     m_top->lower();
@@ -749,7 +750,7 @@ void MainWindow::arrange() {
         return;
     }
     if (m_start) m_start->setVisible(!m_editing);
-    for (QWidget *w : std::initializer_list<QWidget *>{m_project, m_undo, m_redo, m_render, m_tabs[0], m_tabs[1], m_tabs[2], m_tabs[3]}) w->setVisible(m_editing);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_project, m_undo, m_redo, m_render, m_plate, m_tabs[0], m_tabs[1], m_tabs[2], m_tabs[3]}) w->setVisible(m_editing);
     if (!m_editing) {
         for (const Slot &s : m_panel) if (!s.floating) s.widget->hide();
         for (QWidget *w : {m_empty, static_cast<QWidget *>(m_hint), m_splitter, m_sideSplit[0], m_sideSplit[1], m_stackSplit, m_dot}) w->hide();
@@ -811,6 +812,8 @@ void MainWindow::arrange() {
     t = qMax(menuEnd + 8, qMin(t, x - 14 - tabs - 10));
     const int room = x - 14 - 10 - (t + tabs);
     for (int i = 0; i < count; ++i) { Button *b = m_tabs[i]; b->setGeometry(t, 0, b->sizeHint().width() - tight, core::kTop); t += b->width(); }
+    m_plate->setGeometry(m_tabs[0]->x(), 0, t - m_tabs[0]->x(), core::kTop);
+    m_plate->update();
     const bool dirty = m_workspace && m_workspace->session().dirty();
     const int name = qMin(m_project->sizeHint().width(), qMax(0, room));
     m_project->setGeometry(x - name, 6, name, 28);
@@ -845,6 +848,8 @@ void MainWindow::setTab(Tab t) {
     for (int i = 0; i < 2; ++i) if (m_panel[i].window) m_panel[i].window->setTitle(panelTitle(Panel(i)));
     arrange();
     if (!m_loading) m_settings.set("tab", int(t));
+    motion::arrive(m_left);
+    motion::arrive(m_right);
     offerGuide();
 }
 
@@ -1284,6 +1289,7 @@ void MainWindow::loadPanels(const QJsonObject &all) {
 
 // Настройку поменяли в окне или взяли из файла — действует сразу
 void MainWindow::settingChanged(const QString &key) {
+    if (key.isEmpty() || key == u"motion") motion::set(optionOn(m_settings, "motion"));
     if (key.isEmpty() || key == u"magnet") m_timeline->strip()->setMagnet(optionOn(m_settings, "magnet"));
     if (key.isEmpty() || key == u"timeInFrames") m_timeline->strip()->setFrames(optionOn(m_settings, "timeInFrames"));
     if (key == u"timeInFrames" || key == u"paceTogether") showPro();

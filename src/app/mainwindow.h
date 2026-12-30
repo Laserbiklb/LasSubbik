@@ -921,6 +921,7 @@ private:
     std::array<Button *, 4> m_menuButtons{};
     std::array<Button *, kTabs> m_tabs{};
     QWidget *m_top;
+    TabPlate *m_plate = nullptr;
     Label *m_project;
     QWidget *m_dot;
     Button *m_undo, *m_redo, *m_render;

@@ -17,6 +17,7 @@ public:
     Button *addHeaderButton(const QString &icon, const QString &name);  // левее крестика
     void setBodyHeight(int h) { resize(width(), h + 2 * kMargin); }
     // Место левого верхнего угла внутри окна программы
+    void setVisible(bool on) override;
     void openAt(const QPoint &inOwner, bool dark, bool modal);
     Button *closeButton() const { return m_close; }
     QString title() const { return m_title->text(); }

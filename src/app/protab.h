@@ -105,7 +105,7 @@ public:
     std::function<bool(const core::Id &media)> lost;           // файла цвета нет на месте
 
     // Для проверок
-    void openEffect(int id, bool on) { if (on) m_openFx.insert({m_clips.front(), id}); else m_openFx.erase({m_clips.front(), id}); buildRight(); }
+    void openEffect(int id, bool on) { const motion::Flow flow(m_right, QStringLiteral("fx%1").arg(id)); if (on) m_openFx.insert({m_clips.front(), id}); else m_openFx.erase({m_clips.front(), id}); buildRight(); }
     QString title() const { return m_title; }
 
 private:

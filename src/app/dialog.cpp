@@ -78,6 +78,11 @@ Button *Dialog::addHeaderButton(const QString &icon, const QString &name) {
     return m_extra;
 }
 
+void Dialog::setVisible(bool on) {
+    if (on != isVisible() && parentWidget()) { if (on) motion::appear(this, {0, 8}); else motion::leave(this); }
+    QWidget::setVisible(on);
+}
+
 void Dialog::openAt(const QPoint &p, bool dark, bool modal) {
     QWidget *o = parentWidget();
     if (!o) {
@@ -94,7 +99,7 @@ void Dialog::openAt(const QPoint &p, bool dark, bool modal) {
         setFocus();
         return;
     }
-    if (dark) { m_dark = new Dark(o); m_dark->show(); }
+    if (dark) { m_dark = new Dark(o); motion::appear(m_dark, {}); m_dark->show(); }
     if (modal) setWindowModality(Qt::ApplicationModal);
     move(o->mapToGlobal(p) - QPoint(kMargin, kMargin));
     show();
@@ -116,7 +121,8 @@ void Dialog::paintEvent(QPaintEvent *) {
 }
 
 void Dialog::closeEvent(QCloseEvent *e) {
-    delete m_dark;
+    if (m_dark) motion::fadeAway(m_dark);
+    m_dark = nullptr;
     // Сначала окно программы снова впереди, потом закрываемся: иначе Windows покажет чужое окно
     if (isActiveWindow() && parentWidget()) parentWidget()->activateWindow();
     e->accept();

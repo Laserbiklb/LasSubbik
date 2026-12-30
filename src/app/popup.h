@@ -21,6 +21,7 @@ public:
     static bool closedBy(const QMouseEvent *e, const QWidget *button);      // это же нажатие только что закрыло всплывающее окно
     void setBodySize(const QSize &s) { resize(s + QSize(2 * kShadow, 2 * kShadow)); }
 
+    void setVisible(bool on) override;               // проступает и гаснет
     void setAside(bool on) { m_aside = on; setVisible(!on); }       // спрятать на время: окно не закрыто
 
 signals:
@@ -31,6 +32,7 @@ protected:
     void mousePressEvent(QMouseEvent *e) override;
     void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;
+    QPoint m_from;                             // откуда подъезжает, когда появляется
     QPointer<QWidget> m_opener;                // какая кнопка открыла
     qreal m_radius = 8;
     QColor m_back{0x2d, 0x2d, 0x2d}, m_edge{theme::kPopupEdge};

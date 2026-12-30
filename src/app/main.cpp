@@ -78,6 +78,7 @@ int main(int argc, char **argv) {
     Settings settings(folder);
     engine::Engine engine;
     engine.setFont(theme::fontFiles());
+    motion::allow(true);
     MainWindow w(engine, settings, data);
     one.onCall = [&](const QString &f) { w.raiseFromOther(); w.openFromOther(f); };
     one.closing = [&] { return w.closing(); };

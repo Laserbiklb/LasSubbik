@@ -607,6 +607,7 @@ void ProTab::effect(QBoxLayout *v, const core::Effect &e, int index, int count) 
     const bool open = m_openFx.contains({clip, id});
     auto *head = new FxHead(tx(kFxNames[int(e.type)]), e.on, open, locked(m_project, *m_project.get<core::Clip>(clip)));
     head->setObjectName(QStringLiteral("fxHead"));
+    head->setProperty("section", QStringLiteral("fx%1").arg(id));
     v->addWidget(head);
     connect(head, &QAbstractButton::clicked, this, [this, id, open] { openEffect(id, !open); });
     connect(head->onOff(), &QAbstractButton::clicked, this, [this, id] { changeFx("step.fx.toggle", [id](core::Clip &c) { if (auto *x = core::effectOf(c, id)) x->on = !x->on; }); });

@@ -817,7 +817,7 @@ add_dependencies(cleaner_tests LasSubbik2Neuro)
 find_package(Qt6 6.12.1 EXACT REQUIRED COMPONENTS Widgets Svg LinguistTools Test)
 qt_standard_project_setup()
 qt_add_library(las_app STATIC
-    src/app/theme.cpp src/app/theme.h
+    src/app/theme.cpp src/app/theme.h src/app/motion.cpp src/app/motion.h
     src/app/controls.cpp src/app/controls.h
     src/app/popup.cpp src/app/popup.h
     src/app/engineview.cpp src/app/engineview.h

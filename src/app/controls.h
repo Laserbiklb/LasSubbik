@@ -1,5 +1,6 @@
 #pragma once
 // Кнопки и поля по листам WinKit и WinKit2. Из них собираются все окна программы.
+#include "motion.h"
 #include "popup.h"
 #include "theme.h"
 #include <QAbstractButton>
@@ -28,6 +29,7 @@ protected:
     bool down() const { return m_look == Look::Down || (m_look == Look::Auto && isEnabled() && isDown()); }
     bool ring() const { return m_look == Look::Focus || (m_look == Look::Auto && m_keyFocus && hasFocus()); }
     bool dim() const { return m_look == Look::Disabled || (m_look == Look::Auto && !isEnabled()); }
+    double glow() { return m_glow.follow(this, hot() ? 1 : 0, 120); }      // подсветка под мышью: 0…1, звать из рисования
     void checkHover() { m_hover = rect().contains(mapFromGlobal(QCursor::pos())); update(); }
     bool event(QEvent *e) override;
     void focusInEvent(QFocusEvent *e) override;
@@ -35,6 +37,7 @@ protected:
 
 private:
     Look m_look = Look::Auto;
+    motion::Glide m_glow;
     bool m_hover = false, m_keyFocus = false;
 };
 
@@ -50,7 +53,13 @@ public:
     void setIconSize(qreal s) { m_iconSize = s; }
     void setBright() { m_bright = true; update(); }            // ярко-синяя: только «Рендер»
     void setKind(Kind k) { m_kind = k; updateGeometry(); update(); }
-    void setIconName(const QString &n) { if (n != m_icon) { m_icon = n; updateGeometry(); update(); } }
+    void setIconName(const QString &n) {
+        if (n == m_icon) return;
+        if (m_kind == Play && !m_icon.isEmpty()) { m_wasIcon = m_icon; m_swap = !m_swap; }      // пуск и пауза сменяются плавно
+        m_icon = n;
+        updateGeometry();
+        update();
+    }
     void setColor(const QColor &c) { m_color = c; update(); }  // свой цвет значка или текста
     void setIconColor(const QColor &c) { m_iconColor = c; update(); }   // значок не того цвета, что слова
     void setFill(const QColor &c) { m_fill = c; }              // свой фон вместо обычного
@@ -72,7 +81,11 @@ protected:
 
 private:
     Kind m_kind;
-    QString m_icon;
+    struct Paint { QColor back, ink; };
+    Paint paint(bool hover, bool press) const;
+    QString m_icon, m_wasIcon;
+    bool m_swap = false;
+    motion::Glide m_shine, m_press, m_turn;
     qreal m_iconSize = 16, m_px = 13;
     int m_weight = 400, m_padL = 10, m_padR = 10, m_gap = 6, m_radius = 5;
     QColor m_color, m_iconColor, m_fill;
@@ -85,6 +98,7 @@ class Switch : public Control {
 public:
     explicit Switch(const QString &name, QWidget *parent = nullptr);
     QSize sizeHint() const override { return {m_eye ? 20 : 26, m_eye ? 20 : 16}; }
+    void nextCheckState() override;
     void setEye() { m_eye = true; updateGeometry(); update(); }        // глазик: видно — не видно, у эффектов
 
 protected:
@@ -92,6 +106,23 @@ protected:
 
 private:
     bool m_eye = false;
+    motion::Glide m_move;
+};
+
+// Подложка вкладок: под выбранной — светлая плашка, она переезжает
+class TabPlate : public QWidget {
+public:
+    TabPlate(QList<Button *> tabs, QWidget *parent) : QWidget(parent), m_tabs(std::move(tabs)) { setAttribute(Qt::WA_TransparentForMouseEvents); lower(); }
+    void setTabs(const QList<Button *> &t) { m_tabs = t; }
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+
+private:
+    QList<Button *> m_tabs;
+    int m_at = -1;
+    QRectF m_from, m_now;
+    motion::Glide m_move;
 };
 
 class CheckBox : public Control {
@@ -182,6 +213,7 @@ private:
     QStringList m_items;
     QList<bool> m_enabled;
     int m_current, m_hot = -1;
+    motion::Glide m_move;
 };
 
 class Slider : public QSlider {
@@ -208,6 +240,7 @@ private:
     int valueAt(qreal x) const;
     Look m_look = Look::Auto;
     bool m_hover = false, m_keyFocus = false, m_gray = false;
+    motion::Glide m_big, m_halo;
 };
 
 // Поле на несколько строк рисует на нём: буквы без цветной каймы, как везде

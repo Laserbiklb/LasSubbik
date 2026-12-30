@@ -37,6 +37,7 @@ public:
         setAttribute(Qt::WA_Hover);
         setFocusPolicy(Qt::NoFocus);
         m_radius = m_card ? 10 : 9;
+        m_from = {owner.m_spot == Messages::Spot::Center ? 0 : owner.m_spot == Messages::Spot::BottomLeft || owner.m_spot == Messages::Spot::TopLeft ? -16 : 16, 0};
         m_title = new Label(str(m.title), m_card ? 14 : 13, m_card ? 600 : 400, kText, this);
         m_title->setWrap(1.4);
         if (!m.text.empty()) {

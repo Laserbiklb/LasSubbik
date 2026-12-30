@@ -1254,6 +1254,8 @@ static void decorPanel(const QDir &d) {
             x += b->width();
             tabs << b;
         }
+        TabPlate plate(tabs, &top);
+        plate.setGeometry(300, 0, x - 300, 40);
         for (const int wide : {1366, 1120, 1000, 900}) {
             top.resize(wide, 90);
             tools.setGeometry(0, 42, wide, 48);
@@ -1306,6 +1308,91 @@ static void decorPanel(const QDir &d) {
     const PenBar next(s, &strip);                  // настройки пера помнятся
     CHECK(next.pen() == core::Pen::Rect && next.style().fill && next.style().width == 25);
     qApp->removeEventFilter(&hide);
+}
+
+// Движение: действие сразу, число доезжает само; без разрешения или с выключенной настройкой всё на месте мгновенно
+static void moving(const QDir &d) {
+    QWidget box;
+    box.setAttribute(Qt::WA_DontShowOnScreen);
+    box.resize(300, 200);
+    box.show();
+    const auto wait = [](int ms) { QElapsedTimer t; t.start(); while (t.elapsed() < ms) { QCoreApplication::processEvents(QEventLoop::AllEvents, 5); } };
+    motion::Glide g;
+    CHECK(g.follow(&box, 1, 100) == 1 && g.follow(&box, 0, 100) == 0);
+    int steps = 0;
+    double last = -1;
+    motion::run(&box, 100, [&](double k) { ++steps; last = k; });
+    CHECK(steps == 1 && last == 1);
+    motion::allow(true);
+    motion::set(false);
+    CHECK(!motion::on() && g.follow(&box, 1, 100) == 1);
+    motion::set(true);
+    CHECK(motion::on() && g.follow(&box, 0, 100) > .8);
+    wait(140);
+    CHECK(g.now() == 0 && !g.moving());
+    steps = 0;
+    motion::run(&box, 100, [&](double k) { ++steps; CHECK(k >= last || steps == 1); last = k; });
+    wait(150);
+    CHECK(steps > 3 && last == 1);
+    { auto *gone = new QObject; bool ran = false; motion::run(gone, 60, [&](double) { ran = true; }); delete gone; wait(100); CHECK(!ran); }      // хозяина удалили на ходу
+    CHECK(motion::mix(QColor(0, 0, 0), QColor(100, 200, 50), .5) == QColor(50, 100, 25) && motion::mix(Qt::transparent, QColor(80, 80, 80), .5) == QColor(80, 80, 80, 128));
+    // Выключатель: включён сразу, кружок едет следом; новый на его месте продолжает движение
+    auto *one = new Switch(QStringLiteral("Свет"), &box);
+    one->setCheckable(true);
+    one->resize(26, 16);
+    one->show();
+    const auto look = [](QWidget *w) { return w->grab().toImage(); };
+    const QImage off = look(one);
+    one->click();
+    CHECK(one->isChecked());
+    auto *two = new Switch(QStringLiteral("Свет"), &box);
+    two->setCheckable(true);
+    two->setChecked(true);
+    two->resize(26, 16);
+    two->show();
+    const QImage first = look(two);
+    wait(200);
+    const QImage done = look(two);
+    CHECK(first != done && look(two) == done);
+    delete one;
+    delete two;
+    // Раздел раскрывается: настоящие строки уже на местах, сверху лист, потом его нет
+    QTemporaryDir dir;
+    Settings s(dir.path());
+    SidePanel left(true), right(false);
+    for (SidePanel *x : {&left, &right}) { x->setAttribute(Qt::WA_DontShowOnScreen); x->resize(300, 431); x->setTab(Tab::Sound); x->show(); }
+    core::Project p;
+    core::Track t; t.id = {2, 1}; t.type = int(core::TrackType::Audio); t.name = "Голос"; t.duck.under = {2, 2}; p.put(t);
+    { core::Track v = t; v.id = {2, 2}; v.name = "Речь"; v.duck = {}; p.put(v); }
+    SoundTab a(left, right, s, nullptr);
+    a.show(p, {core::SoundPick::Track, {}, t.id});
+    wait(50);
+    const auto sheets = [&] { return int(right.findChildren<QWidget *>(QStringLiteral("motionSheet")).size()); };
+    CHECK(sheets() == 0);
+    QElapsedTimer took;
+    took.start();
+    const QImage calm = right.grab().toImage(); CHECK(calm.save(d.filePath("Движение-до.png")));
+    a.openSection("duck", true);
+    const double ms = double(took.nsecsElapsed()) / 1e6;
+    const int during = sheets();
+    CHECK(during == 1);
+    wait(60);
+    const QImage half = right.grab().toImage();
+    CHECK(half.save(d.filePath("Движение-раздел.png")));
+    CHECK(half != calm && half.copy(0, 0, 180, 80) == calm.copy(0, 0, 180, 80));      // то, что выше раздела, не шевелится и не гаснет
+    wait(260);
+    CHECK(sheets() == 0);
+    a.openSection("duck", false);
+    wait(260);
+    CHECK(sheets() == 0);
+    took.restart();
+    motion::arrive(&right);
+    const double tab = double(took.nsecsElapsed()) / 1e6;
+    CHECK(right.findChildren<QWidget *>(QStringLiteral("motionSheet")).size() == 1);
+    wait(260);
+    CHECK(sheets() == 0);
+    std::printf("Движение: раздел %.1f мс, лист %d, вкладка %.1f мс\n", ms, during, tab);
+    motion::allow(false);
 }
 
 // Подчёркивание, меню слова и окно «Проверка текста»; LanguageTool — подделка
@@ -1608,6 +1695,7 @@ int main(int argc, char **argv) {
     if (argc > 2 && !std::strcmp(argv[2], "--decor")) {       // только вкладка «Оформление»
         const QDir d(QString::fromLocal8Bit(argv[1]));
         d.mkpath(".");
+        moving(d);
         decorPanel(d);
         std::printf("Вкладка «Оформление»: проверок %d, не прошло %d\n", total, failed);
         return failed ? 1 : 0;
@@ -1657,6 +1745,7 @@ int main(int argc, char **argv) {
         soundPanels(d);
         joinWindow(d);
         cuePanel(d);
+        moving(d);
         picturePanel(d);
         decorPanel(d);
         spelling(d);

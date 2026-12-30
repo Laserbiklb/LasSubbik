@@ -1,6 +1,8 @@
 #include "board.h"
 #include <QJsonArray>
 #include <QAbstractScrollArea>
+#include <algorithm>
+#include <cstring>
 #include <QCoreApplication>
 #include <QPainter>
 #include <cmath>
@@ -86,6 +88,10 @@ private:
 void Board::edit(const char *title, const std::function<void(core::Project &)> &f, const QString &merge) {
     if (refuse && refuse()) return fill();
     if (before) before();
+    // Эффект добавили или убрали: строки раздвигаются или смыкаются
+    static constexpr const char *kRows[] = {"step.fx.add", "step.fx.drop", "step.adorn.remove"};
+    std::optional<motion::Flow> flow;
+    if (std::ranges::any_of(kRows, [title](const char *x) { return !std::strcmp(x, title); })) flow.emplace(m_right);
     core::Project p = m_project;
     f(p);
     if (onEdit) onEdit(std::move(p), tx(title), merge.isEmpty() || !whose ? merge : merge + QLatin1Char(' ') + whose());
@@ -96,6 +102,7 @@ void Board::live(const std::function<void(core::Project &)> &f) { core::Project 
 void Board::fill() { const bool was = std::exchange(m_filling, true); if (!was) ++m_fillNo; for (const auto &f : m_fill) f(); m_filling = was; }
 
 void Board::openSection(const QString &key, bool on) {
+    const motion::Flow flow(m_right, key);
     QJsonArray a = opened();
     for (qsizetype i = a.size(); i-- > 0;) if (a[i].toString() == key) a.removeAt(i);
     if (on) a.append(key);
@@ -164,6 +171,7 @@ QBoxLayout *Board::section(QBoxLayout *v, const QString &key, const QString &nam
     auto *head = new Section(name, open);
     connect(head, &QAbstractButton::clicked, this, [this, key, open] { openSection(key, !open); });
     v->addWidget(head);
+    head->setProperty("section", key);                         // отсюда раздел раскрывается
     m_fill.push_back([this, head, right, open] { head->setRight(open && !right ? QString() : right ? right(m_project) : QString()); });
     if (!open) return nullptr;
     auto *in = new QVBoxLayout;

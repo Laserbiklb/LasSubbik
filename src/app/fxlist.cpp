@@ -197,6 +197,7 @@ void ProCue::dropKeys(core::Project &p, const std::vector<std::string> &rows) co
 }
 
 void ProCue::addFx(const QString &key) {
+    const motion::Flow flow(m_right);
     if (const Fx *f = fxOf(key)) return set(f->step, [f](core::CueStyle &s) { turn(s, *f, true); s.kept.erase(f->key); });
     if (!key.startsWith(u"stroke")) return;
     const core::CueStyle s = style();
@@ -316,6 +317,7 @@ void ProCue::adorn(QBoxLayout *v) {
         const auto flip = [this, section, wide] { QMetaObject::invokeMethod(this, [this, section, wide] { openSection(section, !wide); }, Qt::QueuedConnection); };
         auto *words = new Turn(name, wide, false), *arrow = new Turn(name, wide, true);
         words->setOff(!on);
+        words->setProperty("section", section);
         connect(words, &QAbstractButton::clicked, this, flip);
         connect(arrow, &QAbstractButton::clicked, this, flip);
         h->addWidget(words, 1);
