@@ -1567,7 +1567,7 @@ static void fourTabs(MainWindow &w, Settings &) {
     CHECK(kTabs == 4 && (w.width() < 1200 ? middle() <= w.width() / 2 + 2 : std::abs(middle() - w.width() / 2) <= 2));
     w.timeline()->setPicked({});
     CHECK(!w.commands().item("autokey").enabled && !w.commands().item("key.add").enabled);    // обе кнопки — среди инструментов; ничего не выбрано — серые
-    for (Button *b : w.timeline()->strip()->findChildren<Button *>()) if (b->accessibleName() == "Точка здесь") CHECK(b->isVisible() && !b->isEnabled());
+    for (auto *b : w.timeline()->strip()->findChildren<QAbstractButton *>()) if (b->accessibleName() == "Точка здесь") CHECK(b->isVisible() && !b->isEnabled());
     const auto rows = w.timeline()->rows();
     for (const auto &r : rows.rows) if (!r->bars.empty()) { w.timeline()->setPicked({r->bars[0].id}); break; }
     CHECK(w.commands().item("autokey").enabled && w.commands().trigger("autokey") && w.autokey());

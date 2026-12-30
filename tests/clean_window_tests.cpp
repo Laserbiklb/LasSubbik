@@ -397,7 +397,7 @@ static void attach(MainWindow &w, Settings &) {
         CHECK(title() == "Сглаживание дрожания" && bindOf(now(), cue).calm == 50 && w.look()->binding()->calm()->shown() == "Сгладить средне");
         QTest::qWait(80);
         saveWhole(w, "Привязка-профи");
-        for (const MenuItem &m : w.look()->binding()->mask()->more()) if (m.text == "Нет") { const auto run = m.run; run(); break; }
+        for (const MenuItem &m : w.look()->binding()->mask()->more()) if (m.text == "Нет") { const auto go = m.run; go(); break; }
         QTest::qWait(30);
         CHECK(title() == "Не ехать за маской" && !bindOf(now(), cue) && !w.look()->binding()->full());
         w.commands().trigger("undo");

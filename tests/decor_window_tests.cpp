@@ -380,11 +380,11 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         // Ctrl + угол: перспектива сразу, без режима
         if (grips()) {
             const auto g = grips()->box;
-            const auto before = w.workspace().session().doc.state().pos;
+            const auto steps = w.workspace().session().doc.state().pos;
             const QPoint from = at(g.x[1], g.y[1]);
             drag(from, from + QPoint(-40, 25), Qt::ControlModifier);
             CHECK(title() == "Перспектива" && letters::pictureLeans(now(), pic) && w.forming() == Forming::None);
-            while (w.workspace().session().doc.state().pos > before) fire("undo");
+            while (w.workspace().session().doc.state().pos > steps) fire("undo");
             CHECK(!letters::pictureLeans(now(), pic));
         }
         // Углы: ручки по углам, угол идёт за мышью, картинка ложится туда же; сетка: точка, линия с Alt, «Вернуть ровную»
