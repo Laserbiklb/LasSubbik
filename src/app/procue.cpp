@@ -24,8 +24,7 @@ bool ProCue::under(const core::Id &id, std::int64_t at) const { const auto c = m
 
 bool ProCue::points() const {
     if (m_lettersOn) return false;                             // у букв своего движения нет
-    for (const QJsonValue &x : opened()) if (x.toString() == u"points") return true;
-    return PointsBox::count(m_project, {m_picked.begin(), m_picked.end()}) > 0;
+    return pointCount(m_project, {m_picked.begin(), m_picked.end()}) > 0;
 }
 
 QString ProCue::shape() const {
@@ -255,22 +254,12 @@ void ProCue::motion(QBoxLayout *v) {
     list("around.title", P::Loop);
 }
 
+// Строкой рядом с местом: на виду, без своего раздела
 void ProCue::stick(QBoxLayout *v) {
-    QBoxLayout *b = part(v, QStringLiteral("stick"), tx("pro.stick"), [this](const core::Project &p) { bool any = false; for (const core::Id &id : m_picked) any = any || p.get<core::Mask>(core::bindOf(p, id).mask); return yes(any); });
-    if (!b) return;
     m_bind = new BindBox;
     m_bind->onEdit = [this](const char *title, const std::function<void(core::Project &)> &f, const char *said) { if (onBind) onBind(title, f, said); };
     m_fill.push_back([this] { if (m_bind) m_bind->show(m_project, {m_picked.begin(), m_picked.end()}, place().time); });
-    b->addWidget(m_bind);
-}
-
-void ProCue::moving(QBoxLayout *v) {
-    const auto ids = [this] { return std::vector<core::Id>(m_picked.begin(), m_picked.end()); };
-    QBoxLayout *b = section(v, QStringLiteral("points"), tx("points"), [ids](const core::Project &p) { const int n = PointsBox::count(p, ids()); return n ? QString::number(n) : yes(false); });
-    if (!b) return;
-    auto *box = new PointsBox;
-    b->addWidget(box);
-    m_fill.push_back([this, box, ids] { box->show(m_project, ids()); box->setEnabled(!m_picked.empty()); });
+    v->addWidget(m_bind);
 }
 
 void ProCue::sections(QBoxLayout *v) {
@@ -280,8 +269,6 @@ void ProCue::sections(QBoxLayout *v) {
     v->addLayout(rest);
     spot(rest);
     shaped(rest);
-    moving(rest);
-    stick(rest);
     wholeOnly(rest);
 }
 

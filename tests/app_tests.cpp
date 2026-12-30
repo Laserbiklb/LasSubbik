@@ -659,7 +659,7 @@ static void cuePanel(const QDir &d) {
     shot("ProCue", 431);
     // Наверху — главное, разделы свёрнуты, ромбов нет: ничего не движется
     CHECK(a.control<ComboBox>("Стиль")->shown() == "Автосубтитры" && a.control<NumberField>("Обводка") && a.control<NumberField>("Размер") && a.control<Switch>("Тень") && !a.control<Switch>("Обводка 2") && !a.control<Switch>("Сияние") && !a.control<KeyButton>("Точка: Размер"));
-    const char *const all[] = {"letters", "place", "form", "stick", "fx:stroke0", "fx:stroke1", "fx:stroke2", "fx:shadow", "fx:glow", "fx:box", "fx:innerGlow", "fx:innerShadow", "fx:bevel", "fx:volume", "fx:wear"};
+    const char *const all[] = {"letters", "place", "form", "fx:stroke0", "fx:stroke1", "fx:stroke2", "fx:shadow", "fx:glow", "fx:box", "fx:innerGlow", "fx:innerShadow", "fx:bevel", "fx:volume", "fx:wear"};
     // Все выключатели: включён — строки под ним; число уходит в вид
     const auto flip = [&](const char *name, const char *step, auto on) {
         if (!a.control<Switch>(name)) {                        // нет в списке — из «+ Добавить»
@@ -744,7 +744,8 @@ static void cuePanel(const QDir &d) {
     // Ромб: ключ реплики, а не общего вида; правка дальше идёт в него
     const auto gem = [&](const char *name) { return a.control<KeyButton>(QStringLiteral("Точка: ") + name); };
     CHECK(!gem("Угол света"));
-    a.openSection("points", true); settle();                    // открыли «Движение по точкам» — у чисел появились ромбы
+    { Project q = p; CHECK(toggleKey(q, c.id, "opacity", time)); p = q; again(); settle(); }       // точка есть — у чисел появились ромбы
+    CHECK(!a.control<QAbstractButton>("Движение по точкам"));
     CHECK(gem("Угол света") && gem("Угол света")->mark() == KeyMark::None && gem("Размер"));
     gem("Угол света")->click(); settle();
     CHECK(gem("Угол света")->mark() == KeyMark::Here && p.get<Cue>(c.id)->keys.find("light"));
@@ -761,34 +762,12 @@ static void cuePanel(const QDir &d) {
         CueStyle style;
         eachLeaf(style, [&](const CueLeaf &l) { ++count; const QString n = keyName(c, l.name); CHECK(!n.isEmpty() && n != QString::fromStdString(l.name)); names.insert(n); });
         CHECK(names.size() == count);                          // у каждой настройки имя, и все разные
-        PointsBox list;
-        list.setAttribute(Qt::WA_DontShowOnScreen);
-        list.resize(300, 300);
-        list.setVisible(true);
-        std::string open;
         Project q = p;
-        PointsBox::links = {};
-        PointsBox::links.curveOf = [&](const Id &id) { return id == c.id ? open : std::string(); };
-        PointsBox::links.curve = [&](const Id &id, const std::string &n) { CHECK(id == c.id); open = open == n ? "" : n; list.show(q, {c.id}); };
-        for (const char *n : {"outline.width", "place"}) for (const int at : {0, 1, 2}) if (at < 2 || n[0] == 'o') toggleKey(q, c.id, n, at * kFlicks);
-        list.show(q, {c.id});
-        settle();
-        QStringList rows;
-        for (FrameRow *x : list.rows()) rows << x->text();
-        CHECK(rows == QStringList({"Толщина обводки", "Место", "Цвет света", "Цвет тени выпуклости", "Угол света"}) && PointsBox::count(q, {c.id}) > 0);
-        if (rows.size() == 5) {
-            list.rows()[0]->click();
-            CHECK(open == "outline.width" && list.rows()[0]->picked() && !list.rows()[1]->picked());
-            settle(); list.grab(); settle();
-            CHECK(list.grab().save(d.filePath("ProCue-ключи.png")));
-            list.rows()[1]->click();
-            CHECK(open == "place" && !list.rows()[0]->picked() && list.rows()[1]->picked());
-            list.rows()[1]->click();
-            CHECK(open.empty() && !list.rows()[1]->picked());
-        }
-        list.show(q, {});
-        CHECK(list.rows().isEmpty() && !PointsBox::count(q, {}));
-        PointsBox::links = {};
+        const std::size_t had = movingRows(q, c.id).size();
+        for (const char *n : {"outline.width", "place"}) for (const int at : {0, 1}) toggleKey(q, c.id, n, at * kFlicks);
+        const auto rows = movingRows(q, c.id);
+        CHECK(rows.size() == had + 2 && pointCount(q, {c.id}) >= 2 && movingRows(q, {}).empty());
+        CHECK(std::any_of(rows.begin(), rows.end(), [](const auto &r) { return r.first == "place" && r.second == "Место"; }));
     }
     // Градиент: открытие ничего не меняет, правка включает
     only("fx:stroke0");
@@ -965,7 +944,7 @@ static void picturePanel(const QDir &d) {
         settle();
         CHECK(right.grab().save(d.filePath(name + ".png")));
     };
-    const char *const all[] = {"place", "form", "motion", "stick", "points", "fx:stroke0", "fx:shadow", "fx:glow", "fx:box", "fx:bevel", "fx:volume", "fx:wear"};
+    const char *const all[] = {"place", "form", "motion", "fx:stroke0", "fx:shadow", "fx:glow", "fx:box", "fx:bevel", "fx:volume", "fx:wear"};
     const auto only = [&](const char *k) { for (const char *x : all) a.openSection(x, !std::strcmp(x, k)); settle(); };
     const auto type = [&](const char *name, double v) { auto *f = a.control<NumberField>(name); CHECK(f && f->isEnabled()); if (f) f->setValue(v); settle(); };
     const auto flip = [&](const char *key, const char *name, const char *step) { CHECK(!a.control<Switch>(name)); a.addFx(key); settle(); CHECK(title == step && a.control<Switch>(name) && a.control<Switch>(name)->isChecked()); };
@@ -980,7 +959,8 @@ static void picturePanel(const QDir &d) {
     type("Размер", 540); type("Поворот", 15); type("По горизонтали", -260); type("По вертикали", -90); type("Непрозрачность", 80);
     CHECK(std::abs(placed().size - .5) < 1e-9 && placed().turn == 15 && placed().x == -260 && placed().y == -90 && std::abs(placed().opacity - .8) < 1e-9);
     CHECK(!gem("По горизонтали"));
-    a.openSection("points", true); settle();
+    { Project q = p; CHECK(toggleKey(q, c.id, "opacity", time)); p = q; }
+    again(); settle();
     gem("По горизонтали")->click(); settle();
     CHECK(gem("По горизонтали")->mark() == KeyMark::Here && gem("По вертикали")->mark() == KeyMark::Here && p.get<Clip>(c.id)->keys.find("place"));
     only("form");
@@ -1026,8 +1006,16 @@ static void picturePanel(const QDir &d) {
     type("Длительность", .6);
     CHECK(std::abs(look().inMs - 600) < 1e-6);
     shot("ProPic-анимация", 431);
-    only("stick");
-    CHECK(a.binding() && a.binding()->mask()->isEnabled());
+    CHECK(a.binding() && !a.binding()->mask()->isEnabled());  // строка на виду; масок нет — серая
+    {
+        const Project kept = p;
+        Track lead; lead.id = {1, 77}; lead.type = int(TrackType::Mask); p.put(lead);
+        Mask sheet; sheet.id = {7, 77}; sheet.track = lead.id; sheet.start = 0; sheet.end = 3 * kFlicks; p.put(sheet);
+        again(); settle();
+        CHECK(a.binding()->mask()->isEnabled() && a.binding()->mask()->shown() == "Нет" && !a.binding()->full());
+        p = kept;
+        again(); settle();
+    }
     // Две картинки: разные числа — пусто, правка — у обеих
     { Clip k = *p.get<Clip>(c.id); k.id = {3, 2}; k.size = .2; k.keys = {}; p.put(k); }
     only("place");

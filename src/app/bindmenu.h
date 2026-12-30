@@ -27,7 +27,6 @@ public:
     ComboBox *mask() const { return m_mask; }
     ComboBox *calm() const { return m_calm; }
     CheckBox *part(int i) const { return m_parts[i]; }         // место, поворот, размер, перспектива
-    Button *free() const { return m_free; }
     bool full() const { return !m_more->isHidden(); }          // привязано: видны все строки
 
 private:
@@ -36,7 +35,6 @@ private:
     std::int64_t m_time = 0;
     ComboBox *m_mask, *m_calm;
     CheckBox *m_parts[4];
-    Button *m_free;
     QWidget *m_more;
 };
 

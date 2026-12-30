@@ -26,8 +26,7 @@ protected:
     void adorn(QBoxLayout *v) override;
     void more(QBoxLayout *v) override;
     void diamond(QHBoxLayout *h, const QString &name, const Names &rows) override { key(h, name, [rows](const core::CueStyle &) { return rows; }); }
-    bool points() const;                                       // раздел «Движение по точкам» открыт или точки есть: у чисел видны ромбы
-    void moving(QBoxLayout *v);
+    bool points() const;                                       // точки есть: у чисел видны ромбы
     QString shape() const override;
     virtual void sections(QBoxLayout *v);
     // Ключи и градиент: у картинки — свои
@@ -68,7 +67,7 @@ protected:
     void dropKeys(core::Project &p, const std::vector<std::string> &rows) const;
     virtual void arrange(core::Project &p, const std::vector<int> &order, const core::Outline *add) const;
     void figure(QHBoxLayout *h, const QString &name, const std::string &row, const char *title, const QString &unit, std::function<double &(core::CueStyle &)> at);
-    void stick(QBoxLayout *v);
+    void stick(QBoxLayout *v) override;
     core::CueStyle in(const core::Project &p) const { return styleIn(p); }
 
 private:

@@ -99,6 +99,7 @@ void ProPicture::buildRight() {
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(6);
     head(v);
+    stick(v);
     v->addSpacing(4);
     v->addWidget(new board::Rule(4));
     adorn(v);
@@ -119,8 +120,6 @@ void ProPicture::sections(QBoxLayout *v) {
     where_(v);
     motion(v);
     shaped(v);
-    moving(v);
-    stick(v);
 }
 
 void ProPicture::where_(QBoxLayout *v) {

@@ -1,6 +1,7 @@
 #include "bindmenu.h"
 #include "cleantab.h"
 #include "timecode.h"
+#include <cmath>
 #include <QRegularExpression>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -153,12 +154,12 @@ BindBox::BindBox(QWidget *parent) : QWidget(parent) {
         auto *h = new QHBoxLayout;
         h->setSpacing(8);
         auto *l = new Label(name, 13, 400, kGray);
-        l->setFixedSize(80, 28);
+        l->setFixedSize(qMax(80, int(std::ceil(theme::textWidth(name, inter(13)))) + 2), 28);
         h->addWidget(l);
         to->addLayout(h);
         return h;
     };
-    m_mask = new ComboBox(tx("pro.stick.to"), {});
+    m_mask = new ComboBox(tx("pro.stick"), {});
     m_mask->setMinimumWidth(40);
     m_mask->more = [this] {
         const Common now = commonOf(m_project, m_ids);
@@ -169,7 +170,7 @@ BindBox::BindBox(QWidget *parent) : QWidget(parent) {
         return QList<MenuItem>{no} << leadItems(m_project, m_ids, m_time, now.mask, [this](const core::Id &mask) { follow(onEdit, m_ids, mask, m_time); });
     };
     m_mask->onStep = [](int) {};                               // список не свой: стрелками маску не сменить нечаянно
-    row(v, tx("pro.stick.to"))->addWidget(m_mask, 1);
+    row(v, tx("pro.stick"))->addWidget(m_mask, 1);
     m_more = new QWidget;
     v->addWidget(m_more);
     auto *in = new QVBoxLayout(m_more);
@@ -191,12 +192,6 @@ BindBox::BindBox(QWidget *parent) : QWidget(parent) {
     m_calm->setMinimumWidth(40);
     m_calm->onChange = [this](int i) { soothe(onEdit, m_ids, kCalms[i]); };
     row(in, tx("bind.calm"))->addWidget(m_calm, 1);
-    auto *h = row(in, {});
-    m_free = new Button(Button::Normal, tx("bind.free"));
-    m_free->setFill(QColor(0x2d, 0x2d, 0x2d));
-    connect(m_free, &QAbstractButton::clicked, this, [this] { follow(onEdit, m_ids, {}, m_time); });
-    h->addWidget(m_free);
-    h->addStretch();
 }
 
 void BindBox::show(const core::Project &p, std::vector<core::Id> ids, std::int64_t time) {
@@ -206,7 +201,9 @@ void BindBox::show(const core::Project &p, std::vector<core::Id> ids, std::int64
     m_time = time;
     const Common now = commonOf(p, m_ids);
     m_mask->setShown(now.mixed ? QStringLiteral("—") : now.any ? leadName(p, now.mask) : tx("bind.no"), -1, false);
-    m_mask->setEnabled(!m_ids.empty());
+    const bool some = now.any || !core::leadsFor(p, m_ids).empty();      // масок нет — выбирать не из чего
+    m_mask->setEnabled(!m_ids.empty() && some);
+    m_mask->setToolTip(some ? QString() : tx("bind.none"));
     m_more->setVisible(now.any);
     for (int i = 0; i < 4; ++i) { const QSignalBlocker quiet(m_parts[i]); m_parts[i]->setChecked(now.parts[i]); }
     int at = -1;

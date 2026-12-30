@@ -26,24 +26,6 @@ core::Speed speedOf(double shown) { return {std::max<std::int64_t>(1, std::llrou
 
 // ---------------------------------------------------------------- строка списка
 
-FrameRow::FrameRow(const QString &icon, const QString &name, const core::Id &id, const QString &right) : m_icon(icon), m_right(right), m_id(id) {
-    setText(name);
-    setAccessibleName(name);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-}
-
-void FrameRow::paintEvent(QPaintEvent *) {
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    if (dim()) p.setOpacity(kDisabled);
-    if (m_picked) round(p, rect(), 5, QColor(0x1f, 0x33, 0x54));
-    else if (hot()) round(p, rect(), 5, QColor(kButton));
-    drawIcon(p, m_icon, QRectF(8, (height() - 16) / 2., 16, 16), QColor(m_picked ? kText : kGray));
-    theme::text(p, QRectF(33, 0, width() - (m_right.isEmpty() ? 41 : 66), height()), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(), QColor(kText), true);
-    if (!m_right.isEmpty()) theme::text(p, QRectF(0, 0, width() - 8, height()), Qt::AlignRight | Qt::AlignVCenter, m_right, inter(12), QColor(kGray));
-    if (ring()) innerLine(p, rect(), 5, 1.5, QColor(kAccent));
-}
-
 KeyButton::KeyButton(const QString &name) {
     setAccessibleName(tx("pro.key.of").arg(name));
     setToolTip(tx("pro.key"));
@@ -224,8 +206,7 @@ void ProTab::setTime(std::int64_t time) {
 void ProTab::refresh() { if (onPictures()) pictures->refresh(); else fill(); }
 
 bool ProTab::points() const {
-    for (const QJsonValue &x : opened()) if (x.toString() == u"points") return true;
-    return PointsBox::count(m_project, m_clips) > 0;
+    return pointCount(m_project, m_clips) > 0;
 }
 
 std::string ProTab::signature() const {
@@ -543,21 +524,6 @@ private:
 
 // ---------------------------------------------------------------- движение по точкам
 
-PointsBox::PointsBox(QWidget *parent) : QWidget(parent) {
-    auto *v = new QVBoxLayout(this);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(6);
-    auto *how = new Label(tx("points.how"), 12.5, 400, kGray);
-    how->setWrap(1.45);
-    v->addWidget(how);
-    m_list = new QWidget;
-    auto *l = new QVBoxLayout(m_list);
-    l->setContentsMargins(0, 4, 0, 0);
-    l->setSpacing(4);
-    v->addWidget(m_list);
-    m_list->hide();
-}
-
 namespace {
 template <class F> void keyedOf(const core::Project &p, const core::Id &id, F f) {
     if (const auto c = p.get<core::Clip>(id)) return f(*c);
@@ -565,34 +531,16 @@ template <class F> void keyedOf(const core::Project &p, const core::Id &id, F f)
 }
 }  // namespace
 
-int PointsBox::count(const core::Project &p, const std::vector<core::Id> &ids) {
+int pointCount(const core::Project &p, const std::vector<core::Id> &ids) {
     int n = 0;
     for (const core::Id &id : ids) keyedOf(p, id, [&](const auto &c) { n += int(c.keys.frames().size()); });
     return n;
 }
 
-void PointsBox::show(const core::Project &p, const std::vector<core::Id> &ids) {
-    std::vector<std::pair<std::string, int>> seen;
-    QStringList names;
-    const core::Id owner = ids.size() == 1 ? ids.front() : core::Id();
-    if (owner) keyedOf(p, owner, [&](const auto &c) { for (const core::KeyedSetting &k : core::keyedSettings(c)) { seen.push_back({k.name, k.count}); names << keyName(c, k.name); } });
-    if (seen != m_seen || !(owner == m_owner)) {
-        m_seen = seen;
-        m_owner = owner;
-        m_rows.clear();
-        auto *l = m_list->layout();
-        board::clear(l);
-        for (std::size_t i = 0; i < seen.size(); ++i) {
-            auto *row = new FrameRow(QStringLiteral("key"), names[int(i)], owner, QString::number(seen[i].second));
-            row->setToolTip(tx("points.row.tip"));
-            connect(row, &QAbstractButton::clicked, this, [owner, name = seen[i].first] { if (links.curve) links.curve(owner, name); });
-            l->addWidget(row);
-            m_rows << row;
-        }
-        m_list->setVisible(!seen.empty());
-    }
-    const std::string open = links.curveOf && owner ? links.curveOf(owner) : std::string();
-    for (int i = 0; i < m_rows.size(); ++i) m_rows[i]->setPicked(!open.empty() && m_seen[std::size_t(i)].first == open);
+std::vector<std::pair<std::string, QString>> movingRows(const core::Project &p, const core::Id &id) {
+    std::vector<std::pair<std::string, QString>> r;
+    keyedOf(p, id, [&](const auto &c) { for (const core::KeyedSetting &k : core::keyedSettings(c)) r.push_back({k.name, keyName(c, k.name)}); });
+    return r;
 }
 
 void ProTab::changeFx(const char *title, const std::function<void(core::Clip &)> &f) {
@@ -841,11 +789,6 @@ void ProTab::buildRight() {
             all->addWidget(new board::Rule(0));
             all->addSpacing(8);
             all->addWidget(l);
-        }
-        if (QBoxLayout *in = section(all, QStringLiteral("points"), tx("points"), [this](const core::Project &p) { const int n = PointsBox::count(p, m_clips); return n ? QString::number(n) : tx("sound.no"); })) {
-            auto *box = new PointsBox;
-            in->addWidget(box);
-            m_fill.push_back([this, box] { box->show(m_project, m_clips); });
         }
         v->addStretch();
         if (closed) m_fill.push_back([this] {

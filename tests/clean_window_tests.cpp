@@ -374,10 +374,9 @@ static void attach(MainWindow &w, Settings &) {
     CHECK(grips() && grips()->handles && std::abs(grips()->box.cx - b.cx) < 1 && !grips()->lineX);
     QTest::qWait(80);
     saveWhole(w, "Привязка-надпись");
-    // Раздел «Ехать за маской»
+    // Строка «Ехать за маской»
     w.setTab(Tab::Subs);
     QTest::qWait(30);
-    if (!w.look()->binding() || !w.look()->binding()->isVisible()) if (auto *k = button("Ехать за маской")) { k->click(); QTest::qWait(30); }
     BindBox *box = w.look()->binding();
     CHECK(box && box->isVisible() && box->full() && box->mask()->shown() == "Размытие, 00:00" && box->part(1)->isChecked());
     if (box) {
@@ -391,7 +390,7 @@ static void attach(MainWindow &w, Settings &) {
         CHECK(title() == "Сглаживание дрожания" && bindOf(now(), cue).calm == 50 && w.look()->binding()->calm()->shown() == "Сгладить средне");
         QTest::qWait(80);
         saveWhole(w, "Привязка-профи");
-        w.look()->binding()->free()->click();
+        for (const MenuItem &m : w.look()->binding()->mask()->more()) if (m.text == "Нет") { const auto run = m.run; run(); break; }
         QTest::qWait(30);
         CHECK(title() == "Не ехать за маской" && !bindOf(now(), cue) && !w.look()->binding()->full());
         w.commands().trigger("undo");

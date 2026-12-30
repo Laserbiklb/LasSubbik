@@ -1631,12 +1631,9 @@
 <message id="letters.none"><source></source><translation>Нет</translation></message>
 <message id="letters.clear.tip"><source></source><translation>Выделенные буквы станут как у всей реплики</translation></message>
 <message id="look.motion"><source></source><translation>Анимация</translation></message>
-<message id="points"><source></source><translation>Движение по точкам</translation></message>
-<message id="points.how"><source></source><translation>Поставьте точку кнопкой ◆ среди инструментов, перейдите на другой кадр, сдвиньте или измените размер и поставьте ещё одну. Между точками всё движется само.</translation></message>
 <message id="points.here"><source></source><translation>Точка здесь</translation></message>
 <message id="points.here.tip"><source></source><translation>Точка здесь: запомнить место, размер и поворот выбранного на этом кадре</translation></message>
 <message id="points.each.tip"><source></source><translation>Ставить точку при каждой правке: любая перемена запоминается на том кадре, где стоит курсор</translation></message>
-<message id="points.row.tip"><source></source><translation>Показать, с какой скоростью это меняется</translation></message>
 <message id="look.letters.more"><source></source><translation>Текст подробнее</translation></message>
 <message id="letters.clear"><source></source><translation>Как у надписи</translation></message>
 <message id="letters.now"><source></source><translation>Выделенные буквы</translation></message>
@@ -2404,6 +2401,8 @@
 <message id="step.ease"><source></source><translation>Плавность движения</translation></message>
 <message id="step.key.move"><source></source><translation>Перенос точки</translation></message>
 <message id="step.key.named"><source></source><translation>Точка: %1</translation></message>
+<message id="curve.show"><source></source><translation>Показать кривую</translation></message>
+<message id="curve.hide"><source></source><translation>Скрыть кривую</translation></message>
 <message id="curve.title"><source></source><translation>Своя кривая</translation></message>
 <message id="curve.note"><source></source><translation>Тяните жёлтые точки. Результат сразу виден на видео.</translation></message>
 <message id="curve.done"><source></source><translation>Готово</translation></message>
@@ -2544,7 +2543,6 @@
 <message id="pro.lasts"><source></source><translation>Длительность</translation></message>
 <message id="pro.motion"><source></source><translation>Анимация</translation></message>
 <message id="pro.stick"><source></source><translation>Ехать за маской</translation></message>
-<message id="pro.stick.to"><source></source><translation>За какой</translation></message>
 <message id="pro.key.away.picture"><source></source><translation>Поставьте курсор времени на выбранную картинку.</translation></message>
 <message id="pro.key.away.cue"><source></source><translation>Поставьте курсор времени на выбранную реплику.</translation></message>
 <message id="look.column"><source></source><translation>Текст столбиком</translation></message>

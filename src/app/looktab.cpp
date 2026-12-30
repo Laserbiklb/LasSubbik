@@ -531,6 +531,10 @@ void LookTab::buildRight() {
     });
     h->addWidget(appear, 1);
     wholeOnly(h);
+    auto *lead = new QVBoxLayout;
+    v->addLayout(lead);
+    stick(lead);
+    wholeOnly(lead);
     v->addSpacing(4);
     this->more(v);
     settle();

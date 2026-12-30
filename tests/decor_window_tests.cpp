@@ -18,7 +18,6 @@
 
 extern void showCrashes();
 // Строки «Движения по точкам»: что уже движется
-static QList<FrameRow *> keyRows(const Board &b) { for (QWidget *x : b.right()->findChildren<QWidget *>()) if (auto *k = dynamic_cast<PointsBox *>(x); k && k->isVisibleTo(b.right())) return k->rows(); return {}; }
 
 static int failed = 0, total = 0;
 #define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
@@ -373,8 +372,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         pl.go(later, false);
         CHECK(until([&] { return pink(dot()); }));
         CHECK(std::abs(all->control<NumberField>("Обводка")->value() - 40) < .1);
-        all->openSection("points", true);
-        CHECK(keyRows(*all).size() == 1);
+        CHECK(movingRows(now(), pic).size() == 1);
         saveWhole(w, "Профи-картинка");
         fire("undo");
         pl.go(here, false);

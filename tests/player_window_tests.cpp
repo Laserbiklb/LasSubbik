@@ -27,7 +27,6 @@
 
 extern void showCrashes();
 // Строки «Движения по точкам»: что уже движется
-static QList<FrameRow *> keyRows(const Board &b) { for (QWidget *x : b.right()->findChildren<QWidget *>()) if (auto *k = dynamic_cast<PointsBox *>(x); k && k->isVisibleTo(b.right())) return k->rows(); return {}; }
 
 static int failed = 0, total = 0;
 #define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
@@ -2049,11 +2048,11 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     using Mark = core::KeyMark;
     const auto rhomb = [&](const char *name) { return a.control<KeyButton>(QStringLiteral("Точка: ") + name); };
     CHECK(!rhomb("Размер"));
-    a.openSection("points", true);                             // открыли «Движение по точкам» — у чисел ромбы
+    { core::Project q = now(); CHECK(core::toggleKey(q, film, "opacity", sec(1))); w.workspace().edit(q, "Точка"); }       // точка есть — у чисел ромбы
     settle();
-    CHECK(rhomb("Размер") && rhomb("Размер")->mark() == Mark::None && keyRows(a).isEmpty());
+    CHECK(rhomb("Размер") && rhomb("Размер")->mark() == Mark::None && movingRows(now(), film).size() == 1);
     if (auto *b = rhomb("Размер")) { b->click(); settle(); }
-    CHECK(rhomb("Размер")->mark() == Mark::Here && title() == "Точка движения" && keyRows(a).size() == 1 && keyRows(a)[0]->text() == "Размер" && rhomb("Поворот")->mark() == Mark::None);
+    CHECK(rhomb("Размер")->mark() == Mark::Here && title() == "Точка движения" && movingRows(now(), film).size() == 2 && rhomb("Поворот")->mark() == Mark::None);
     p.go(sec(3), false);
     settle();
     CHECK(rhomb("Размер")->mark() == Mark::Elsewhere);
@@ -2193,8 +2192,8 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     }
     // Меню ключа и своя кривая
     auto items = t.keyMenu(onLane(1, 8));
-    CHECK(items.size() == 10 && items[1].text == "Ровно" && items[1].checked && items[6].text == "Своя кривая…" && items[9].text == "Убрать точку");
-    if (items.size() == 10) {
+    CHECK(items.size() == 11 && items[1].text == "Ровно" && items[1].checked && items[6].text == "Своя кривая…" && items[9].text == "Показать кривую" && items[10].text == "Убрать точку");
+    if (items.size() == 11) {
         items[2].run();
         CHECK(core::easeAt(now(), clip(film), sec(1)).ease == core::Ease::Smooth && title() == "Плавность движения");
         t.keyMenu(onLane(1, 8))[6].run();
@@ -2211,9 +2210,9 @@ static void proTab(engine::Engine &engine, const QString &dir) {
         }
         CHECK(core::easeAt(now(), clip(film), sec(1)).ease == core::Ease::Custom && std::abs(core::easeAt(now(), clip(film), sec(1)).curve[1] - 1.4) < 1e-9);
     }
-    // Полоска кривой: открывает щелчок по настройке в списке слева
+    // Полоска кривой: из меню точки
     const int high = core::lanesHeight(t.lanes());
-    for (FrameRow *r : keyRows(a)) if (r->text() == "Размер") { r->click(); break; }
+    for (const MenuItem &m : t.keyMenu(onLane(1, 8))) if (m.text == "Показать кривую") for (const MenuItem &z : m.sub()) if (z.text == "Размер") { z.run(); break; }
     settle();
     CHECK(scene().curve.row == row && scene().curve.lines.size() == 1 && scene().curve.dots.size() == 2 && t.lanes()[std::size_t(row)].below == core::kCurveHeight && core::lanesHeight(t.lanes()) <= qMax(high, lanes->height()));
     saveWhole(w, "полоска_кривой");
@@ -3580,7 +3579,6 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             CHECK(title() == "Убрать перспективу" && !letters::leansEver(now(), one));
             CHECK(form("Перспектива"));
             CHECK(w.forming() == Forming::None);
-            a.openSection("points", true);
             // Что движется и полоска кривой под репликой
             {
                 TimelinePanel &t = *w.timeline();
@@ -3593,14 +3591,13 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
                 { core::Project q = now(); for (const char *n : {"outline.width", "place", "color"}) CHECK(core::toggleKey(q, one, n, first) && core::toggleKey(q, one, n, mid)); w.workspace().edit(q, "Ключи"); }
                 QTest::qWait(30);
                 QStringList names;
-                for (FrameRow *r : keyRows(a)) names << r->text();
+                for (const auto &r : movingRows(now(), one)) names << r.second;
                 CHECK(names == QStringList({"Цвет текста", "Толщина обводки", "Место"}));
-                const auto row = [&](const char *n) { for (FrameRow *r : keyRows(a)) if (r->text() == n) return r; return static_cast<FrameRow *>(nullptr); };
                 if (names.size() == 3) {
-                    row("Толщина обводки")->click();
+                    t.openCurve(one, "outline.width");
                     QTest::qWait(60);
                     const int under = scene().curve.row;
-                    CHECK(under >= 0 && scene().curve.lines.size() == 1 && scene().curve.dots.size() == 2 && t.lanes()[std::size_t(qMax(0, under))].below == core::kCurveHeight && row("Толщина обводки")->picked());
+                    CHECK(under >= 0 && scene().curve.lines.size() == 1 && scene().curve.dots.size() == 2 && t.lanes()[std::size_t(qMax(0, under))].below == core::kCurveHeight && t.curveOf(one) == "outline.width");
                     saveWhole(w, "профи_кривая_реплики");
                     const auto dot = [&](std::size_t i) { const auto c = scene().curve; const auto &l = t.lanes()[std::size_t(under)]; return QPoint(int(std::lround(t.shown().x(c.dots[i].at))), int(std::lround(24 + l.y + l.h + c.pad + (1 - c.dots[i].y) * (c.height - 2 * c.pad)))); };
                     const auto pull = [&](QPoint from_, QPoint to, Qt::KeyboardModifiers m) {
@@ -3617,10 +3614,10 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
                         const double kept = width(1).value.n[0];
                         pull(dot(1), dot(1) + QPoint(30, 2), Qt::ShiftModifier);       // и только время
                         CHECK(width(1).value.n[0] == kept && width(1).at > mid - first && cue().keys.find("place")->keys[1].at == mid - first);
-                        row("Место")->click();
+                        t.openCurve(one, "place");
                         QTest::qWait(40);
-                        CHECK(scene().curve.lines.size() == 2 && scene().curve.dots.size() == 4 && row("Место")->picked() && !row("Толщина обводки")->picked());
-                        row("Цвет текста")->click();
+                        CHECK(scene().curve.lines.size() == 2 && scene().curve.dots.size() == 4 && t.curveOf(one) == "place");
+                        t.openCurve(one, "color");
                         QTest::qWait(40);
                         CHECK(scene().curve.lines.empty() && scene().curve.dots.size() == 2);
                         const auto tint = cue().keys.find("color")->keys[1];
@@ -3629,17 +3626,16 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
                         // Ключей не стало — нет и полоски
                         { core::Project q = now(); for (const std::int64_t when : core::keyFrames(q, cue())) core::dropKeysAt(q, one, when, "color"); w.workspace().edit(q, "Ключи"); }
                         QTest::qWait(40);
-                        CHECK(scene().curve.row < 0 && keyRows(a).size() == 2);
-                        row("Место")->click();
+                        CHECK(scene().curve.row < 0 && movingRows(now(), one).size() == 2);
+                        t.openCurve(one, "place");
                         t.closeCurve();
-                        CHECK(!row("Место")->picked() && scene().curve.row < 0);
+                        CHECK(t.curveOf(one).empty() && scene().curve.row < 0);
                     }
                 }
                 while (doc.state().pos > keysFrom) w.commands().trigger("undo");
-                CHECK(cue().keys.empty() && keyRows(a).isEmpty());
+                CHECK(cue().keys.empty());
                 t.setPicked({one});
             }
-            a.openSection("points", false);
             w.setTab(Tab::Subs);
             while (doc.state().pos > from) w.commands().trigger("undo");
         }

@@ -12,24 +12,6 @@
 #include <map>
 #include <set>
 
-// Строка списка «На этом кадре»
-class FrameRow : public Control {
-public:
-    FrameRow(const QString &icon, const QString &name, const core::Id &id, const QString &right = {});
-    void setPicked(bool on) { if (on != m_picked) { m_picked = on; update(); } }
-    bool picked() const { return m_picked; }
-    const core::Id &id() const { return m_id; }
-    QSize sizeHint() const override { return {200, 27}; }
-
-protected:
-    void paintEvent(QPaintEvent *) override;
-
-private:
-    const QString m_icon, m_right;
-    const core::Id m_id;
-    bool m_picked = false;
-};
-
 // Ромб у числа: серый — ключей нет, жёлтый контур — есть на других кадрах, жёлтый полный — на этом
 class KeyButton : public Control {
 public:
@@ -90,26 +72,8 @@ private:
     std::optional<core::Speed> m_now;                          // точная скорость; пусто — у выбранных разная и её не меняли
 };
 
-// Раздел «Движение по точкам»: точка на этом кадре, точка при каждой правке и что уже движется. Один у видео, картинки и реплики
-class PointsBox : public QWidget {
-public:
-    struct Links {
-        std::function<void(const core::Id &, const std::string &row)> curve;       // щёлкнули по строке: полоска скорости
-        std::function<std::string(const core::Id &)> curveOf;
-    };
-    static inline Links links;
-    explicit PointsBox(QWidget *parent = nullptr);
-    void show(const core::Project &p, const std::vector<core::Id> &ids);
-    const QList<FrameRow *> &rows() const { return m_rows; }
-    static int count(const core::Project &p, const std::vector<core::Id> &ids);        // сколько точек у выбранного
-
-private:
-    QWidget *m_list;
-    QList<FrameRow *> m_rows;
-    std::vector<std::pair<std::string, int>> m_seen;
-    core::Id m_owner;
-};
-
+int pointCount(const core::Project &p, const std::vector<core::Id> &ids);                         // сколько точек движения у выбранного
+std::vector<std::pair<std::string, QString>> movingRows(const core::Project &p, const core::Id &id);       // что движется у видео, картинки или надписи: ключ и имя
 QString keyName(const core::Cue &c, const std::string &row);    // «Толщина обводки», «Место»
 QString keyName(const core::Mask &c, const std::string &row);   // «Место», «Углы»
 QString keyName(const core::Clip &c, const std::string &row);   // как называется настройка с ключами: «Размер», «Размытие: Сила»
@@ -156,7 +120,7 @@ private:
     bool recording() const { return record && record(); }
     KeyButton *keyButton(const QString &name, const std::string &row);
     std::string signature() const;
-    bool points() const;                                       // раздел «Движение по точкам» открыт или точки есть: у чисел видны ромбы
+    bool points() const;                                       // точки есть: у чисел видны ромбы
     std::int64_t at() const;                                   // время курсора, на кадре
     std::optional<double> same(const core::Project &p, const std::function<double(const core::Clip &)> &get) const;
     // Строка настройки с ромбом. row — имя в ключах, n — которое из его чисел, k — во сколько раз показанное больше хранимого

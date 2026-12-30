@@ -505,7 +505,30 @@ QList<MenuItem> TimelinePanel::keyMenu(const QPointF &p) {
         core::dropKeysAt(q, k.clip, k.at, only);
         edit(std::move(q), "step.key.drop");
     };
-    l << every << drop;
+    l << every;
+    // Как это меняется: кривая под клипом, у неё тянут точки
+    if (m_curve.clip == k.clip && !only.empty()) {
+        MenuItem hide;
+        hide.text = tx("curve.hide");
+        hide.run = [this] { closeCurve(); };
+        l << hide;
+    } else if (const auto rows = movingRows(m_project, k.clip); !rows.empty()) {
+        MenuItem curve;
+        curve.text = tx("curve.show");
+        curve.sub = [this, id = k.clip, rows] {
+            QList<MenuItem> all;
+            for (const auto &[row, name] : rows) {
+                MenuItem m;
+                m.text = name;
+                m.checked = m_curve.clip == id && m_curve.row == row;
+                m.run = [this, id, row = row] { openCurve(id, row); };       // второй раз — скрыть
+                all << m;
+            }
+            return all;
+        };
+        l << curve;
+    }
+    l << drop;
     return l;
 }
 
