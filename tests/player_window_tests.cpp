@@ -1261,12 +1261,12 @@ static void loudness(MainWindow &w, Settings &s) {
         core::setTrackHeight(p, t.rows().rows[std::size_t(row)]->track->id, 60);
         w.workspace().edit(std::move(p), "Растянуть вверх");
     }
-    const std::size_t tall = doc.state().pos;
     const core::Lane lane = t.lanes()[std::size_t(row)];
     CHECK(lane.h - 2 >= core::kLineHeight && lane.y + lane.h <= v->height() - 24);
     if (lane.h - 2 < core::kLineHeight) return;
     const core::ClipBox box{0, 24. + lane.y + 1, 400, lane.h - 2.};
     const auto clip = [&] { return *now().get<core::Clip>(id); };
+    const auto y = [&](double db) { return core::levelY(db, box); };
     // Линии громкости на куске нет: громкость — ползунком. Точки из прежних проектов звучат, их можно убрать
     {
         const QPointF spot(200, box.y + box.h / 2);
