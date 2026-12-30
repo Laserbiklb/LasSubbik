@@ -379,6 +379,7 @@ void MainWindow::writeOpen() {
 void MainWindow::settleField(bool keep) {
     const QPointer<QLineEdit> f = qobject_cast<QLineEdit *>(QApplication::focusWidget());
     if (!f || !f->isModified() || dynamic_cast<Dialog *>(f->window())) return;
+    if (m_cues && m_cues->editor() && m_cues->editor()->under() == f) return;      // английский запишет сама строка: без фокуса она закроется
     f->clearFocus();
     if (keep && f && f->isVisible()) f->setFocus(Qt::OtherFocusReason);
 }
