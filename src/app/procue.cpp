@@ -114,13 +114,12 @@ QHBoxLayout *ProCue::toggle(QBoxLayout *v, const char *name, const char *title, 
     auto *h = new QHBoxLayout;
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(8);
-    core::CueStyle now = style();
-    const bool on = at(now);
     auto *s = new Switch(tx(name));
     s->setCheckable(true);
-    s->setChecked(on);
+    // Панель после щелчка пересобирается не всегда, а отмена меняет вид и без щелчка: состояние — всегда из проекта
+    m_fill.push_back([this, s, at] { core::CueStyle now = style(); s->setChecked(at(now)); });
     // Состав панели меняется, а выключатель в ней — поэтому не из его же нажатия
-    const auto flip = [this, title, at, on] { QMetaObject::invokeMethod(this, [this, title, at, on] { set(title, [&](core::CueStyle &x) { at(x) = !on; }); }, Qt::QueuedConnection); };
+    const auto flip = [this, title, at](bool on) { QMetaObject::invokeMethod(this, [this, title, at, on] { set(title, [&](core::CueStyle &x) { at(x) = on; }); }, Qt::QueuedConnection); };
     connect(s, &QAbstractButton::clicked, this, flip);
     h->addWidget(s);
     auto *l = new Label(tx(name), 13, 400, kText);

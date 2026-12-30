@@ -694,7 +694,7 @@ static void cuePanel(const QDir &d) {
     only("letters");
     type("Высота букв", 150); type("Интервал букв", 7); type("Интервал строк", 120);
     CHECK(look().high == 150 && look().letters == 7 && look().lines == 120);
-    if (auto *b = a.control<Switch>("Текст столбиком")) { b->click(); settle(); CHECK(look().column); a.control<Switch>("Текст столбиком")->click(); settle(); } else CHECK(!"столбиком");
+    if (auto *b = a.control<Switch>("Текст столбиком")) { b->click(); settle(); CHECK(look().column); a.control<Switch>("Текст столбиком")->click(); settle(); CHECK(!look().column && !a.control<Switch>("Текст столбиком")->isChecked()); a.control<Switch>("Текст столбиком")->click(); settle(); CHECK(look().column && a.control<Switch>("Текст столбиком")->isChecked()); const Project kept = p; a.control<Switch>("Текст столбиком")->click(); settle(); CHECK(!look().column); p = kept; again(); settle(); CHECK(a.control<Switch>("Текст столбиком")->isChecked()); a.control<Switch>("Текст столбиком")->click(); settle(); CHECK(!look().column); } else CHECK(!"столбиком");
     shot("AllText-шрифт", 431);
     // Обводок сколько нужно: порядок меняется, ключи едут со своей, лишняя убирается
     only("fx:stroke1");
