@@ -44,6 +44,9 @@ Workspace::Workspace(QWidget *window, Settings &settings, Messages &messages, co
     m_session = std::make_unique<core::Session>(m_data, app().toStdString(), undoLimit(),
                                                 [here](std::function<void()> f) { QMetaObject::invokeMethod(here, std::move(f), Qt::QueuedConnection); });
     m_session->onTrouble = [this](Error e) { trouble(e); };
+    m_auto.setSingleShot(true);
+    connect(&m_auto, &QTimer::timeout, this, &Workspace::autosave);
+    connect(this, &Workspace::changed, this, &Workspace::planAutosave);
     pickOpen = [this] {
         return QFileDialog::getOpenFileName(m_window, tx("open.title"), m_settings.value(QStringLiteral("projectFolder")).toString(), tx("file.filter.open"));
     };
@@ -121,6 +124,36 @@ void Workspace::trouble(Error e) {
                                 {{tx("menu.save"), [this] { save(); }, {}}}, true);
 }
 
+// ---------------------------------------------------------------- сохраняется сам
+
+namespace {
+bool g_autosave = false;
+constexpr int kPause = 4000, kLongest = 30000, kAgain = 60000, kTell = 300000;      // тишина после правки; дольше не ждём; после неудачи; как часто прибираться
+}  // namespace
+void Workspace::allowAutosave(bool on) { g_autosave = on; }
+bool Workspace::savesItself() const { return g_autosave && option(m_settings, "autosave").toString() != QStringLiteral("off") && hasProject() && !m_session->file().empty() && !m_session->readOnly(); }
+void Workspace::autosaveChanged() { m_auto.stop(); planAutosave(); }
+
+// Правка ждёт короткой тишины, чтобы не писать файл на каждое движение; «раз в минуту» — от первой несохранённой
+void Workspace::planAutosave() {
+    if (!savesItself() || !m_session->dirty()) { m_auto.stop(); m_dirtyFor.invalidate(); return; }
+    const std::int64_t edit = m_session->lastEdit();
+    const bool fresh = edit != m_editSeen || !m_dirtyFor.isValid();
+    m_editSeen = edit;
+    if (!m_dirtyFor.isValid()) m_dirtyFor.start();
+    if (m_stuck && m_auto.isActive()) return;                  // не вышло: повторим в свой срок
+    const QString how = option(m_settings, "autosave").toString();
+    const int minutes = how == QStringLiteral("5") ? 5 : how == QStringLiteral("1") ? 1 : 0;
+    if (minutes) { if (!m_auto.isActive()) m_auto.start(int(std::max<qint64>(0, minutes * 60000 - m_dirtyFor.elapsed()))); }
+    else if (fresh || !m_auto.isActive()) m_auto.start(int(std::clamp<qint64>(kLongest - m_dirtyFor.elapsed(), 0, kPause)));
+}
+void Workspace::autosave() {
+    if (!savesItself() || !m_session->dirty()) return;
+    if (m_session->saving() || m_busy || m_question || (later && later())) return m_auto.start(1000);
+    m_dirtyFor.invalidate();
+    write({}, {}, true);
+}
+
 // ---------------------------------------------------------------- сохранение
 
 void Workspace::whenIdle(std::function<void()> f) {
@@ -143,19 +176,36 @@ void Workspace::saveAs(std::function<void()> then) {
     write(QDir::fromNativeSeparators(to), std::move(then));
 }
 
-void Workspace::write(const QString &path, std::function<void()> then) {
-    remember();
-    m_session->doc.setLimit(undoLimit());     // стало меньше — лишние шаги уходят сейчас, при сохранении
+void Workspace::write(const QString &path, std::function<void()> then, bool quiet) {
+    if (!quiet) {
+        remember();
+        m_session->doc.setLimit(undoLimit()); // стало меньше — лишние шаги уходят сейчас, при сохранении
+    }
     core::clearSystemError();
     QElapsedTimer t;
     t.start();
-    m_session->save(path.isEmpty() ? core::fs::path() : fp(path), [this, path, t, then = std::move(then)](Error e) {
+    m_session->save(path.isEmpty() ? core::fs::path() : fp(path), [this, path, t, quiet, then = std::move(then)](Error e) {
         if (e == Error::None) core::note("project.save", {{"ms", t.elapsed()}});
         QTimer::singleShot(0, this, [this] {
             if (m_session->saving()) return;
             for (auto &f : std::exchange(m_idle, {})) f();
         });
+        if (e == Error::None && m_stuck) m_messages.close(std::exchange(m_stuck, 0));
+        if (quiet && e == Error::None) {
+            m_quiet = true;
+            if (m_restored) m_messages.close(std::exchange(m_restored, 0));
+            emit changed();
+            if (!m_told.isValid() || m_told.elapsed() > kTell) { m_told.start(); m_quiet = false; emit saved(); }      // уборка и кадр для карточки — не каждый раз
+            return;
+        }
+        if (quiet) {                                           // окно не перебивает работу; правки и так в журнале
+            if (!m_stuck) m_stuck = m_messages.show(core::MessageKind::Error, tx("autosave.failed"), reasonText(e, qs(m_session->file())) + QStringLiteral(" ") + tx("autosave.failed.text"), {{tx("menu.save.as"), [this] { saveAs(); }, {}}}, true);
+            emit changed();
+            return m_auto.start(kAgain);
+        }
         if (e == Error::None) {
+            m_quiet = false;
+            m_told.start();
             const QString now = qs(m_session->file());
             m_settings.set(QStringLiteral("projectFolder"), QFileInfo(now).path());
             addRecent(now);
@@ -201,6 +251,10 @@ void Workspace::leave(std::function<void()> then, Leaving how) {
         const auto splits = core::splitsIn(m_session->doc.state()), kept = core::splitsIn(m_session->saved());
         const bool lost = !data.empty() && (unsavedRecordings() > 0 || !std::includes(kept.begin(), kept.end(), splits.begin(), splits.end()));
         m_lastFile = m_session->file();
+        if (std::exchange(m_quiet, false)) { addRecent(qs(m_lastFile)); emit saved(); }
+        m_auto.stop();
+        m_told.invalidate();
+        if (m_stuck) m_messages.close(std::exchange(m_stuck, 0));
         m_session->close();
         if (m_trouble) m_messages.close(std::exchange(m_trouble, 0));
         if (m_restored) m_messages.close(std::exchange(m_restored, 0));
@@ -215,7 +269,7 @@ void Workspace::leave(std::function<void()> then, Leaving how) {
     const auto again = [this, done, how] { leave(done, how); };      // пока писалось, могли поправить ещё
     // «Сохранять без вопроса» — только для уже сохранённого проекта
     const bool saved = !m_session->file().empty() && !m_session->readOnly();
-    if (saved && m_settings.value(QStringLiteral("saveSilently")).toBool()) return save(again);
+    if (saved && (savesItself() || m_settings.value(QStringLiteral("saveSilently")).toBool())) return save(again);
     const std::int64_t last = m_session->lastEdit();
     const int voices = unsavedRecordings();
     ask(tx("ask.save"), tx("ask.save.text").arg(name(), timeText(last ? last : core::nowMs())) + (voices ? QStringLiteral("\n") + tx("ask.save.voices").arg(voices) : QString()),

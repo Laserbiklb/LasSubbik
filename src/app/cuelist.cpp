@@ -317,6 +317,7 @@ void CueList::mousePressEvent(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton) return;
     const int row = rowAt(e->position().toPoint().y() + verticalScrollBar()->value());
     m_pressed = row >= 0 ? idAt(row) : core::Id{};
+    m_pressedUnder = onUnder(row, e->position().toPoint().y());
     // Время уже выбранной строки — начало и конец числом
     if (row >= 0 && !e->modifiers() && m_pressed == m_current && m_picked.size() == 1 && !m_rows[std::size_t(row)].locked && timeRect(row).contains(e->position().toPoint())) return edit(m_pressed, true);
     if (row >= 0) return pick(row, e->modifiers());
@@ -329,7 +330,7 @@ void CueList::mousePressEvent(QMouseEvent *e) {
 
 void CueList::mouseDoubleClickEvent(QMouseEvent *e) {
     // Первый щелчок мог свернуть правку выше — под мышью уже другая строка
-    if (e->button() == Qt::LeftButton && rowOf(m_pressed) >= 0) edit(m_pressed);
+    if (e->button() == Qt::LeftButton && rowOf(m_pressed) >= 0) { if (m_pressedUnder) editOriginal(m_pressed); else edit(m_pressed); }
 }
 
 // ---------------------------------------------------------------- правка
@@ -361,9 +362,11 @@ void CueList::edit(const core::Id &id, bool time) {
     m_editor->onTime = [this](std::int64_t a, std::int64_t b) { return onTime && m_editor ? onTime(m_editor->id(), a, b) : QString(); };
     m_editor->onDone = [this](int step) {
         const int now = m_editor ? rowOf(m_editor->id()) : -1;
+        const bool only = m_editor && m_editor->only();
         finish(true);
         setFocus();
         if (step && now >= 0 && count()) pick(now + 1 < count() ? now + 1 : 0, {});      // за последней — первая
+        if (step && only && now + 1 < count()) editOriginal(idAt(now + 1));              // английский вписывают подряд
     };
     m_editor->onLetters = [this] { if (onLetters) onLetters(); };
     m_editor->field()->onRemember = [this](const QString &w) { if (onRemember) onRemember(w); };
@@ -371,12 +374,25 @@ void CueList::edit(const core::Id &id, bool time) {
     m_editor->field()->setSpelling(m_spelling);
     m_editor->who = [this] { return who ? who() : QList<MenuItem>(); };
     showWho();
+    // Английский есть хоть у одной — поле есть у всех: у остальных его можно вписать
+    if (m_look.original && std::any_of(m_rows.begin(), m_rows.end(), [](const Row &x) { return x.foreign; })) m_editor->showOriginal();
     place();
     m_editor->show();
     bring(row);
     if (time) m_editor->beginTime(); else m_editor->begin();
     viewport()->update();
     if (onEditing) onEditing();
+}
+
+bool CueList::onUnder(int row, int y) {
+    if (row < 0 || !under(m_rows[std::size_t(row)])) return false;
+    return y + verticalScrollBar()->value() >= tops(row) + measure(m_rows[std::size_t(row)]) - kPad - kRowSmall;
+}
+void CueList::editOriginal(const core::Id &id) {
+    if (m_editor && m_editor->id() == id && m_editor->only()) return m_editor->beginOriginal();
+    finish(true);
+    edit(id);
+    if (m_editor && m_editor->id() == id) m_editor->beginOriginal();
 }
 
 void CueList::showWho() {
@@ -398,7 +414,11 @@ void CueList::finish(bool write) {
     if (write && m_editor->timesTouched()) m_editor->writeTimes();
     if (!m_editor || m_closing) return;            // список успел собраться заново
     m_closing = true;
-    if (write) writeText();
+    if (write) {
+        const auto original = m_editor->newOriginal();
+        writeText();
+        if (original && onOriginal) onOriginal(m_editor->id(), *original);
+    }
     CueEditor *old = m_editor;
     const int row = rowOf(old->id());
     m_editor = nullptr;
@@ -451,7 +471,7 @@ void CueList::contextMenuEvent(QContextMenuEvent *e) {
     pick(row, {}, true);                           // внутри выделения оно остаётся
     auto *m = new Menu(window());
     m->setAttribute(Qt::WA_DeleteOnClose);
-    m->set(menu(id));
+    m->set(!key && menuUnder && onUnder(row, viewport()->mapFromGlobal(e->globalPos()).y()) ? menuUnder(id) : menu(id));
     m->popupAt(key ? viewport()->mapToGlobal(rectAt(row).bottomLeft() + QPoint(8, 2)) : e->globalPos());
 }
 

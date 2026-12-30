@@ -259,6 +259,18 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
         send(QEvent::MouseButtonPress, at(b.at[0].x + b.w * .45, b.at[0].y + b.h * .55), Qt::LeftButton, Qt::AltModifier);
         send(QEvent::MouseButtonRelease, at(b.at[0].x + b.w * .45, b.at[0].y + b.h * .55));
         CHECK(title() == "Сетка маски: новая линия" && look(poly).mesh.cols() == 7);
+        CHECK(grips() && grips()->knots.size() == grips()->pins.size() && grips()->knots[0] && !grips()->knots[1]);
+        // Угол — за рамку; двойной щелчок — новая точка
+        const Spot corner = grips()->pins[0];
+        drag(at(corner.x, corner.y), at(corner.x, corner.y) - QPoint(30, 22));
+        CHECK(spills(look(poly).mesh) && look(poly).mesh.point(0).x < -.02 && title() == "Деформация маски");
+        const Spot free = onMask(box(poly), look(poly).mesh, .75, .8);
+        send(QEvent::MouseButtonPress, at(free.x, free.y), Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, at(free.x, free.y));
+        send(QEvent::MouseButtonDblClick, at(free.x, free.y), Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, at(free.x, free.y));
+        CHECK(look(poly).mesh.cols() == 10 && title() == "Сетка маски: новая линия" && !w.previewFull());
+        saveWhole(w, "Чистка-сетка-за-рамкой");
     }
     CHECK(key(VK_RETURN) && w.maskPull() == CleanTab::Pull::None && !w.formBar()->isVisible());
     CHECK(shape("Сделать ровной"));

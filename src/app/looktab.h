@@ -48,6 +48,7 @@ public:
     FontShop *fonts = nullptr;
     std::function<void()> onFontMenu;                          // открылось меню недавних: пауза
     std::function<void()> onFonts;                             // окно «Шрифты»
+    std::function<void(const core::Id &cue)> onOriginal;       // «Изменить только английский»
     std::function<core::KeyPlace()> where;                     // курсор времени и запись ключей
     std::function<void(const core::Project &, const letters::Demo &)> onDemo;  // сыграть анимации на видео, время стоит
     std::function<void()> onDemoEnd;
@@ -98,6 +99,7 @@ protected:
     QString m_shape;
     int m_all = 0;                                             // выбрано всего
 
+    bool translated() const;
     bool m_lettersOn = false;                                  // меняются только выделенные буквы
 
 private:

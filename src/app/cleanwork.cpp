@@ -310,7 +310,7 @@ void MainWindow::cleanGrips(const core::Project &p, std::optional<engine::Previe
             const auto run = [&](bool along, double t) { auto &l = own.lines.emplace_back(); for (int i = 0; i <= 48; ++i) l.push_back(along ? core::onMask(b, z, i / 48., t) : core::onMask(b, z, t, i / 48.)); };
             for (int i = 0; i < z.rows(); ++i) run(true, z.flat(i * z.cols()).y);
             for (int i = 0; i < z.cols(); ++i) run(false, z.flat(i).x);
-            for (int i = 0; i < z.cols() * z.rows(); ++i) { const core::Spot s = z.point(i); own.pins.push_back(core::onMask(b, core::Mesh(), s.x, s.y)); }
+            for (int i = 0; i < z.cols() * z.rows(); ++i) { const core::Spot s = z.point(i); own.pins.push_back(core::onMask(b, core::Mesh(), s.x, s.y)); own.knots.push_back(char(z.knot(i))); }
         } else if (dead || count > 1 || m_maskPen != CleanTab::Pen::None) own.more.push_back(core::frameOf(b));
         else { own.box = core::frameOf(b); own.handles = true; own.corners = mine && m_maskPull == CleanTab::Pull::Corners && id == m_modeMask; }
     }
@@ -352,12 +352,15 @@ std::pair<core::Id, core::MaskHit> MainWindow::maskAt(const QPointF &px, const c
         const bool mode = mine && id == m_modeMask;
         if (mode && m_maskPull == CleanTab::Pull::Mesh) {
             if (const int pin = core::hitPin(b, i->look.mesh, q.x, q.y, reach.grab); pin >= 0) return {id, {core::MaskHit::Pin, pin}};
-            if (core::hitMask(b, q.x, q.y, reach, false, false).what) return {id, {core::MaskHit::Body, -1}};
+            double u = 0, v = 0;
+            if (core::inMask(b, i->look.mesh, q, u, v)) return {id, {core::MaskHit::Body, -1}};       // сам лист, и за рамкой тоже
             continue;
         }
         const bool grips = mine || (count == 0 && id == m_maskOver);
         const core::MaskHit h = core::hitMask(b, q.x, q.y, reach, mode && m_maskPull == CleanTab::Pull::Corners, grips);
         if (h.what) return {id, h};
+        double u = 0, v = 0;
+        if (core::spills(i->look.mesh) && core::inMask(b, i->look.mesh, q, u, v)) return {id, {core::MaskHit::Body, -1}};
     }
     return best;
 }
@@ -410,15 +413,7 @@ bool MainWindow::pressClean(const QPointF &px, Qt::KeyboardModifiers k, bool rig
     if (!mine) m_timeline->setPicked(m_timeline->unit(id)); else showClean();
     m_maskOver = id;
     if (followed(id)) { m_messages->show(core::MessageKind::Info, tx("track.busy")); return true; }
-    if (m_maskPull == CleanTab::Pull::Mesh && (k & Qt::AltModifier)) {
-        const auto m = p.get<core::Mask>(id);
-        const core::MaskLook l = core::lookOf(*m);
-        double u = 0, v = 0;
-        core::Mesh mesh = l.mesh;
-        if (core::inMask(seen(p, *m, l, m_player->place()), l.mesh, q, u, v) && mesh.split(u, v)) editMask("step.mask.mesh.add", [&](core::Project &x) { core::changeMask(x, id, [&](core::MaskLook &z) { z.mesh = mesh; }); });
-        else m_hint->flash(tx("form.line.no"), 5000);
-        return true;
-    }
+    if (m_maskPull == CleanTab::Pull::Mesh && (k & Qt::AltModifier)) { addMaskPoint(px); return true; }
     if (hit.what == H::Corner && (k & Qt::ControlModifier)) hit.what = H::Lean;                  // решается в момент нажатия
     m_mask.emplace();
     m_mask->px = px;
@@ -451,7 +446,7 @@ void MainWindow::pullClean(const QPointF &px, Qt::KeyboardModifiers k) {
         m_mask->on = true;
         m_mask->now = p;                                       // пока ничего не сдвинулось, отпускать нечего
         const core::Spot from = spotAt(m_mask->px);
-        if (m_mask->hit.what != core::MaskHit::Pin) m_mask->drag = std::make_unique<core::MaskDrag>(p, m_timeline->picked(), m_mask->mask, m_mask->hit, from.x, from.y, m_player->place(), m_autokey);
+        if (m_mask->hit.what != core::MaskHit::Pin && m_maskPull != CleanTab::Pull::Mesh) m_mask->drag = std::make_unique<core::MaskDrag>(p, m_timeline->picked(), m_mask->mask, m_mask->hit, from.x, from.y, m_player->place(), m_autokey);
     }
     if (m_mask->drag) m_mask->now = m_mask->drag->to({q.x, q.y, bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier), (k & Qt::ControlModifier) && (k & Qt::AltModifier) && (k & Qt::ShiftModifier)});
     else {
@@ -461,8 +456,14 @@ void MainWindow::pullClean(const QPointF &px, Qt::KeyboardModifiers k) {
         double u0 = 0, v0 = 0, u = 0, v = 0;
         if (!core::inMask(b, core::Mesh(), spotAt(m_mask->px), u0, v0) || !core::inMask(b, core::Mesh(), q, u, v)) return;
         core::Mesh mesh = l.mesh;
-        const core::Spot at = mesh.point(m_mask->hit.corner);
-        core::pullPin(mesh, m_mask->hit.corner, at.x + u - u0, at.y + v - v0);
+        if (m_mask->hit.what == core::MaskHit::Pin) {
+            const core::Spot at = mesh.point(m_mask->hit.corner);
+            core::pullPin(mesh, m_mask->hit.corner, at.x + u - u0, at.y + v - v0);
+        } else {
+            double lu = 0, lv = 0;
+            if (!core::inMask(b, l.mesh, spotAt(m_mask->px), lu, lv)) return;
+            core::pullLeaf(mesh, std::clamp(lu, 0., 1.), std::clamp(lv, 0., 1.), {u - u0, v - v0});
+        }
         m_mask->now = p;
         core::changeMask(m_mask->now, m_mask->mask, [&](core::MaskLook &z) { z.mesh = mesh; });
     }
@@ -510,7 +511,7 @@ void MainWindow::dropClean(const QPointF &px) {
     using H = core::MaskHit;
     const auto was = m_workspace->project().get<core::Mask>(press->mask);
     const bool free = was && core::lookOf(*was).corners.has_value();
-    const char *title = press->hit.what == H::Pin ? "step.mask.mesh" : press->hit.what == H::Turn ? "step.mask.turn" : press->hit.what == H::Body ? "step.mask.move" : press->hit.what == H::Lean || free ? "step.mask.lean" : "step.mask.size";
+    const char *title = press->hit.what == H::Pin || m_maskPull == CleanTab::Pull::Mesh ? "step.mask.mesh" : press->hit.what == H::Turn ? "step.mask.turn" : press->hit.what == H::Body ? "step.mask.move" : press->hit.what == H::Lean || free ? "step.mask.lean" : "step.mask.size";
     if (core::same(press->now, m_workspace->project()) || !m_workspace->edit(std::move(press->now), tx(title))) { showMasks(m_workspace->project()); showClean(); }
     showGrips(m_workspace->project());
 }
@@ -564,7 +565,25 @@ void MainWindow::leaveClean() {
     showGrips(m_workspace->project());
 }
 
-bool MainWindow::twiceClean() {
+// Новая точка сетки: через это место идут новые линии, форма та же
+void MainWindow::addMaskPoint(const QPointF &px) {
+    const core::Project &p = m_workspace->project();
+    const auto m = p.get<core::Mask>(m_modeMask);
+    if (!m || m_voice->refuse()) return;
+    const core::MaskLook l = core::lookOf(*m);
+    double u = 0, v = 0;
+    core::Mesh mesh = l.mesh;
+    if (core::inMask(seen(p, *m, l, m_player->place()), l.mesh, spotAt(px), u, v) && mesh.split(u, v)) editMask("step.mask.mesh.add", [&, id = m_modeMask](core::Project &x) { core::changeMask(x, id, [&](core::MaskLook &z) { z.mesh = mesh; }); });
+    else m_hint->flash(tx("form.line.no"), 5000);
+}
+
+bool MainWindow::twiceClean(const QPointF &px) {
+    if (m_maskPull == CleanTab::Pull::Mesh) {                  // двойной щелчок по сетке — точка
+        m_mask.reset();
+        const auto [id, hit] = maskAt(px);
+        if (id == m_modeMask && hit.what == core::MaskHit::Body && !followed(id)) addMaskPoint(px);
+        return true;
+    }
     if (!m_drawn || m_drawn->form != core::MaskForm::Poly) return false;       // точку уже поставило первое нажатие
     finishDraw();
     return true;
@@ -585,12 +604,12 @@ bool MainWindow::menuClean(const QPointF &px, const QPoint &global) {
     if (m_player->playing()) m_player->pause();
     m_maskMain = id;
     if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id)); else showClean();
-    maskMenu(global, false);
+    maskMenu(global, false, px);
     return true;
 }
 
 // Лист WinCtxMask; в списке — ещё «Включена»
-void MainWindow::maskMenu(const QPoint &global, bool list) {
+void MainWindow::maskMenu(const QPoint &global, bool list, const std::optional<QPointF> &px) {
     const core::Project &p = m_workspace->project();
     const auto m = p.get<core::Mask>(m_clean->main());
     if (!m) return;
@@ -600,6 +619,7 @@ void MainWindow::maskMenu(const QPoint &global, bool list) {
     menu->setAttribute(Qt::WA_DeleteOnClose);
     QList<MenuItem> all;
     const auto item = [&](const char *text, bool can, std::function<void()> run) -> MenuItem & { MenuItem i; i.text = tx(text); i.enabled = can; i.run = std::move(run); all << i; return all.last(); };
+    if (px && m_maskPull == CleanTab::Pull::Mesh && m->id == m_modeMask) { item("form.point.add", open, [this, px = *px] { addMaskPoint(px); }); all << MenuItem::separator(); }
     if (list) {
         item("mask.on", open, [this, on = !l.on] { editMask(on ? "step.mask.on" : "step.mask.off", [&](core::Project &q) { for (const core::Id &id : m_clean->masks()) core::changeMask(q, id, [on](core::MaskLook &z) { z.on = on; }); }); }).checked = l.on;
         all << MenuItem::separator();
@@ -645,6 +665,7 @@ void MainWindow::maskMenu(const QPoint &global, bool list) {
         };
         all << form;
     }
+    all << MenuItem::separator() << maskPresets(m->id, open ? std::vector<core::Id>(m_clean->masks().begin(), m_clean->masks().end()) : std::vector<core::Id>());
     all << MenuItem::separator();
     item("menu.duplicate", open, [this] { copyAbove(); });
     item("film.whole", open, [this] {

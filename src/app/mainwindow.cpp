@@ -1306,6 +1306,7 @@ void MainWindow::settingChanged(const QString &key) {
     if (key.isEmpty() || key == u"volume") m_timeline->strip()->setVolume(option(m_settings, "volume").toInt());
     if ((key.isEmpty() || key == u"guideFirst") && m_settingsWindow) m_settingsWindow->help()->setGuideFirst(optionOn(m_settings, "guideFirst"));
     if (key == u"undoSteps") m_workspace->undoLimitChanged();
+    if (key.isEmpty() || key == u"autosave") m_workspace->autosaveChanged();
     if (key == u"serviceLimit") { m_library->refresh(); m_player->setStoreLimit(storeLimit()); }
     if (key.isEmpty() || key == u"updateAuto") {
         const bool on = optionOn(m_settings, "updateAuto");
@@ -1566,6 +1567,7 @@ void MainWindow::makeVoice() {
     connect(m_workspace, &Workspace::openedProject, m_voice, &VoiceOver::rescue);
     m_workspace->onDrop = [](const core::fs::path &of) { if (!of.empty()) VoiceOver::forget(of); };
     m_workspace->refuse = [this] { return m_voice->refuse(); };
+    m_workspace->later = [this] { return m_voice->active(); };
     // Остальное, что меняет проект, останавливает сама правка; перемотку — просмотр
     m_commands.refuse = [this](const QString &id) {
         // Напечатанное не теряется и не спорит с отменой: сначала записывается своим шагом

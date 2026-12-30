@@ -126,7 +126,13 @@ private:
     std::optional<double> m_lineX, m_lineY;
 };
 // Точку сетки тянут в долю рамки (u, v): сетка остаётся целой
-void pullPin(Mesh &m, int index, double u, double v);
+void pullPin(Mesh &m, int index, double u, double v);       // точка сетки — в это место, доли рамки; за рамку можно, складывать лист нельзя
+void pullLeaf(Mesh &m, double u, double v, const Spot &by); // то же за само место листа
+// Настройки другой маски: чем закрыть, сила, цвет, край, качество. shape — ещё и форма: фигура, размер, поворот, карандаш и изгиб;
+// место и движение остаются свои. Ложь — запертая или уже такая
+bool dressMask(Project &p, const Id &id, const MaskLook &from, bool shape);
+bool sameShape(const MaskLook &a, const MaskLook &b);
+bool spills(const Mesh &m);                                 // лист вытянут за рамку
 bool nudgeMasks(Project &p, const Picked &picked, std::int64_t time, double dx, double dy, bool record = false);     // единицы
 void shiftHints(Mask &m, std::int64_t by);                 // начало маски сдвинули: точки остаются на своём кадре
 void shareHints(Project &p, const Id &left, const Id &right);      // разрез: точки — той половине, где их кадр

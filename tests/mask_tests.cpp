@@ -213,7 +213,7 @@ static void pencil() {
     placeMask(p, a, "turn", {{90}, {}}, sec(2), true);
     penMask(p, a, 0, {{1250.5, 540.5}}, 20, false);
     CHECK(coverAt(p, a, 1250.5, 540.5) == 1 && near_(coverAt(p, a, 576.5, 324 + 290.5, 2), 1, .02));      // через 2 с повёрнута на четверть
-    // Сетка: за рамку не выходит
+    // Сетка
     Project q = project();
     const Id b = mask(q, .4, .4, .6, .6);
     changeMask(q, b, [](MaskLook &l) { pullPin(l.mesh, 5, .4, .45); });
@@ -221,9 +221,62 @@ static void pencil() {
     // Далеко утянутая точка останавливается: лист цел
     changeMask(q, b, [](MaskLook &l) { pullPin(l.mesh, 0, 5, 5); });
     const Mesh m = look(q, b).mesh;
-    CHECK(m.point(0).x < .5 && m.point(0).x > .05 && look(q, b).strokes.size() == 1);
+    CHECK(m.point(0).x < 1 && m.point(0).x > .05 && look(q, b).strokes.size() == 1);
+    {   // За рамку — можно: чёткий и мягкий край, повёрнутая, и лист за любое место
+        for (const double soft : {0., 6.}) for (const double turn : {0., 30.}) {
+            Project o = project();
+            const Id c = mask(o, .4, .4, .6, .6);
+            changeMask(o, c, [&](MaskLook &l) { l.soft = soft; l.turn = turn; });
+            const MaskBox frame = box(o, c);
+            const auto spot = [&](double u, double v) { return onMask(frame, Mesh(), u, v); };
+            const auto seen = [&](double u, double v) { const Spot s = spot(u, v); return coverAt(o, c, s.x, s.y); };
+            CHECK(seen(1.3, .5) < .01 && !spills(look(o, c).mesh));
+            changeMask(o, c, [](MaskLook &l) { for (const int i : {3, 15}) pullPin(l.mesh, i, 1.8, i == 3 ? 0. : 1.); for (const int i : {7, 11}) pullPin(l.mesh, i, 1.8, i == 7 ? 1. / 3 : 2. / 3); });
+            CHECK(spills(look(o, c).mesh) && seen(1.3, .5) > .9 && seen(2.1, .5) < .01 && seen(-.2, .5) < .01);
+            double u = 0, v = 0;
+            CHECK(inMask(frame, look(o, c).mesh, spot(1.5, .5), u, v) && u > .5 && u < 1 && std::abs(v - .5) < .05 && !inMask(frame, look(o, c).mesh, spot(2.2, .5), u, v));
+            straighten(o, c);
+            changeMask(o, c, [](MaskLook &l) { pullLeaf(l.mesh, .5, 0, {0, -.4}); });
+            const Spot top = look(o, c).mesh.at(.5, 0);
+            CHECK(std::abs(top.x - .5) < 1e-6 && std::abs(top.y + .4) < 1e-6 && seen(.5, -.15) > .9);
+            changeMask(o, c, [](MaskLook &l) { pullLeaf(l.mesh, .5, 0, {0, 50}); });       // далеко внутрь — лист цел
+            CHECK(look(o, c).mesh.at(.5, 0).y < 1);
+        }
+        Mesh z;
+        CHECK(z.knot(0) && z.knot(3) && z.knot(15) && !z.knot(1) && !z.knot(5) && z.split(.5, .5) && z.knot(24) && z.extra(24));
+    }
     straighten(q, b);
     CHECK(!look(q, b).mesh.bent());
+}
+
+// Настройки другой маски: без формы и вместе с ней; место и движение свои
+static void dressing() {
+    Project p = project();
+    const Id a = mask(p, .1, .1, .3, .2, 0, MaskForm::Oval), b = mask(p, .5, .5, .9, .8);
+    changeMask(p, a, [](MaskLook &l) { l.way = MaskWay::Color; l.color = "#ff0000"; l.strength = 70; l.soft = 12; l.turn = 25; pullPin(l.mesh, 0, -.3, -.2); });
+    placeMask(p, b, "place", {{.4, .4}, {}}, sec(1), true);
+    placeMask(p, b, "place", {{.6, .6}, {}}, sec(3), true);
+    const MaskLook from = look(p, a), before = look(p, b);
+    Project q = p;
+    CHECK(!sameShape(from, before) && dressMask(q, b, from, false));
+    MaskLook n = look(q, b);
+    CHECK(n.way == MaskWay::Color && n.color == "#ff0000" && n.strength == 70 && n.soft == 12 && n.form == before.form && n.size == before.size && n.turn == before.turn && n.mesh == before.mesh && !dressMask(q, b, from, false));
+    q = p;
+    CHECK(dressMask(q, b, from, true));
+    n = look(q, b);
+    CHECK(sameShape(n, from) && n.middle == before.middle && q.get<Mask>(b)->keys.find("place") && n.way == MaskWay::Color && look(q, a) == from);
+    // Отдельные углы: форма едет по тем же точкам
+    MaskLook lean = from;
+    lean.corners = Corners{Spot{.1, .1}, {.3, .12}, {.28, .3}, {.12, .28}};
+    q = p;
+    CHECK(dressMask(q, b, lean, true) && look(q, b).corners && q.get<Mask>(b)->keys.find("corners") && !q.get<Mask>(b)->keys.find("place"));
+    const auto middle = [&](double at) { const MaskBox k = maskBox(*q.get<Mask>(b), lookOf(*q.get<Mask>(b)), sec(at), 1, 1); return Spot{k.cx, k.cy}; };
+    CHECK(near_(middle(1).x, .4) && near_(middle(1).y, .4) && near_(middle(3).x, .6) && near_(middle(3).y, .6));
+    CHECK(dressMask(q, b, from, true) && !look(q, b).corners);
+    Track t = *q.get<Track>(q.get<Mask>(b)->track);
+    t.locked = true;
+    q.put(t);
+    CHECK(!dressMask(q, b, before, true));
 }
 
 static void mouse() {
@@ -349,7 +402,7 @@ int main() {
     fresh();
     keys();
     pencil();
-    mouse();
+    dressing(); mouse();
     frame();
     std::printf("Проверок: %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;

@@ -127,7 +127,7 @@ FillArea fillArea(const Erasing &e, int w, int h) {
     double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     const auto with = [&](const Spot &k) { x0 = std::min(x0, k.x); y0 = std::min(y0, k.y); x1 = std::max(x1, k.x); y1 = std::max(y1, k.y); };
     for (const Spot &k : e.box.at) with(k);
-    if (e.look.mesh.bent()) for (int i = 0; i < e.look.mesh.cols() * e.look.mesh.rows(); ++i) { const Spot m = e.look.mesh.point(i); with(onMask(e.box, e.look.mesh, m.x, m.y)); }
+    if (e.look.mesh.bent()) for (int i = 0; i < e.look.mesh.cols() * e.look.mesh.rows(); ++i) { const Spot m = e.look.mesh.point(i); with(onMask(e.box, Mesh(), m.x, m.y)); }
     if (!(x1 > 0 && y1 > 0 && x0 < w && y0 < h)) return {};
     // Две точки запаса: у холста другого размера край берётся между точками
     return {std::max(0, int(std::floor(x0)) - 2), std::max(0, int(std::floor(y0)) - 2), std::min(w, int(std::ceil(x1)) + 2), std::min(h, int(std::ceil(y1)) + 2)};

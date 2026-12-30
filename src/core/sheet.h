@@ -48,6 +48,7 @@ public:
     void pull(double u, double v, const Spot &by); // потянуть лист за это место
     std::vector<int> moved(int index) const;       // узел тянет и свои ручки
     bool split(double u, double v);                // новые линии через это место, форма та же
+    bool knot(int index) const { return index / cols() % 3 == 0 && index % cols() % 3 == 0; }      // узел; остальные — ручки, они гнут линии
     bool extra(int index) const;                   // точка на добавленной линии
     bool drop(int index);                          // убрать эту линию
 };

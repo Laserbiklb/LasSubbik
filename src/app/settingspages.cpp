@@ -14,6 +14,7 @@ using namespace theme;
 
 namespace {
 const QColor kField(0x3d, 0x3d, 0x3d);
+constexpr const char *kAutosave[]{"now", "1", "5", "off"};
 template <class T> T *sized(T *w, int width) { w->setMaximumWidth(width); return w; }
 ComboBox *combo(const QString &name, const QStringList &items, int width, QWidget *parent) {
     auto *c = new ComboBox(name, items, 0, parent);
@@ -36,7 +37,9 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
     Settings &s = l.settings;
     QWidget *p = m_page;
     m_silent = toggle(tx("set.silent"), false, p);
-    connect(m_silent, &QAbstractButton::toggled, this, [&s](bool on) { s.set(QStringLiteral("saveSilently"), on); });
+    connect(m_silent, &QAbstractButton::toggled, this, [this, &s](bool on) { if (m_silent->isEnabled()) s.set(QStringLiteral("saveSilently"), on); });
+    m_auto = combo(tx("set.auto"), {tx("set.auto.now"), tx("set.auto.1"), tx("set.auto.5"), tx("set.auto.off")}, 150, p);
+    m_auto->onChange = [&s](int i) { s.set(QStringLiteral("autosave"), QLatin1String(kAutosave[i])); };
     const auto flag = [&](Switch *&to, const char *name, const char *key) {
         to = toggle(tx(name), true, p);
         connect(to, &QAbstractButton::toggled, this, [&s, key](bool on) { s.set(QLatin1String(key), on); });
@@ -76,7 +79,8 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
     m_play->onChange = [&s](int i) { s.set(QStringLiteral("playStay"), i == 1); };
     m_page->setFooter({m_reset}, {});
     m_page->setFooterHeight(28 + 14);
-    m_page->set({{tx("set.work"), {}, {row("set.silent", "set.silent.text", {m_silent}),
+    m_page->set({{tx("set.work"), {}, {row("set.auto", "set.auto.text", {m_auto}),
+                                       row("set.silent", "set.silent.text", {m_silent}),
                                        row("set.gaps", "set.gaps.text", {m_gaps}),
                                        row("set.start", "set.start.text", {m_start}),
                                        row("set.touchpad", "set.touchpad.text", {m_touchpad}),
@@ -94,7 +98,13 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
 
 void GeneralPage::refresh() {
     const Settings &s = m_l.settings;
-    m_silent->setChecked(optionOn(s, "saveSilently"));
+    int saves = 0;
+    for (int i = 0; i < int(std::size(kAutosave)); ++i) if (option(s, "autosave").toString() == QLatin1String(kAutosave[i])) saves = i;
+    m_auto->setCurrentQuiet(saves);
+    const bool itself = saves + 1 < int(std::size(kAutosave));        // сохраняется сам — и при закрытии спрашивать нечего
+    m_silent->setEnabled(!itself);
+    m_silent->setToolTip(itself ? tx("set.silent.itself") : QString());
+    m_silent->setChecked(itself || optionOn(s, "saveSilently"));
     m_gaps->setChecked(optionOn(s, "closeGaps"));
     m_start->setChecked(optionOn(s, "toStart"));
     m_motion->setChecked(optionOn(s, "motion"));

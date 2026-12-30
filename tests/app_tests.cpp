@@ -6,6 +6,7 @@
 #include "decortab.h"
 #include "animpopup.h"
 #include "cuelist.h"
+#include "cueeditor.h"
 #include "spellwindow.h"
 #include "settingspages.h"
 #include <QTextCursor>
@@ -312,6 +313,41 @@ static void shutVideo() {
         CHECK(f && f->isEnabled() == !shut);
     };
     for (const bool shut : {false, true, false, true}) shown(shut);
+}
+
+// Английский под переводом: виден, правится, вписывается там, где его не было
+static void underText(const QDir &d) {
+    QWidget w;
+    w.setAttribute(Qt::WA_DontShowOnScreen);
+    w.resize(300, 200);
+    core::Cue c;
+    c.id = {1, 1}; c.end = core::kFlicks; c.text = "Привет"; c.original = "Hello\nthere";
+    const core::Grid g{core::Project()};
+    CueEditor with(c, g, false, true, &w);
+    c.original.clear();
+    CueEditor bare(c, g, false, true, &w), film(c, g, false, true, &w, true);
+    w.show();
+    for (CueEditor *e : {&with, &bare}) { e->resize(300, e->wantedHeight()); e->show(); }
+    CHECK(with.under() && with.under()->text() == "Hello there" && !with.under()->isHidden() && !with.newOriginal());
+    CHECK(bare.under()->isHidden() && !film.under() && with.wantedHeight() == bare.wantedHeight() + 32);
+    CHECK(with.grab().save(d.filePath("реплика_английский.png")));
+    int resized = 0, done = -1;
+    bare.onResize = [&] { ++resized; };
+    bare.onDone = [&](int step) { done = step; };
+    bare.showOriginal();
+    CHECK(resized == 1 && !bare.under()->isHidden() && bare.wantedHeight() == with.wantedHeight());
+    bare.beginOriginal();                                      // только английский: перевод — строкой
+    CHECK(resized == 2 && bare.only() && bare.field()->isHidden() && bare.start()->isHidden() && bare.wantedHeight() < with.wantedHeight());
+    bare.resize(300, bare.wantedHeight());
+    CHECK(bare.grab().save(d.filePath("реплика_только_английский.png")));
+    QTest::keyClicks(bare.under(), "Hi! ");
+    CHECK(bare.newOriginal() && *bare.newOriginal() == "Hi!" && bare.text().text == "Привет");
+    QTest::keyClick(bare.under(), Qt::Key_Return);
+    CHECK(done == 0);
+    c.original = "другое";
+    bare.setTimes(c);                                          // печатают — со стороны не меняется
+    with.setTimes(c);
+    CHECK(bare.under()->text() == "Hi! " && with.under()->text() == "другое");
 }
 
 static void soundPanels(const QDir &d) {
@@ -1825,7 +1861,8 @@ int main(int argc, char **argv) {
     if (argc > 1) {
         const QDir d(QString::fromLocal8Bit(argv[1]));
         d.mkpath(".");
-        soundPanels(d);
+        underText(d);
+    soundPanels(d);
         joinWindow(d);
         cuePanel(d);
         moving(d);

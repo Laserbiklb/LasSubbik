@@ -26,15 +26,17 @@ public:
     core::Id current() const { return m_current; }
 
     std::function<void(const core::Picked &, const core::Id &current)> onPick;     // щёлкнули: выделить и показать эту реплику
-    std::function<QList<MenuItem>(const core::Id &)> menu;
+    std::function<QList<MenuItem>(const core::Id &)> menu, menuUnder;          // menuUnder — правая кнопка по английской строке
     // Правка: раскрытая строка. Текст и время пишет окно
     void edit(const core::Id &id, bool time = false);          // time — сразу в поле «Начало»
+    void editOriginal(const core::Id &id);                     // только английский текст; его нет — поле пустое
     CueEditor *editor() const { return m_editor; }
     void finish(bool write);                                   // закрыть строку; write — записать напечатанное
     void writeText();                                          // записать, строка остаётся
     std::function<void()> onLetters;                           // в поле выделили другие буквы
     std::function<QList<MenuItem>()> who;                      // «Кто говорит»: щелчок по имени в раскрытой строке
     std::function<bool(const core::Id &, const core::RichText &)> onText;      // ложь — писать нечего
+    std::function<void(const core::Id &, const QString &)> onOriginal;         // английский текст поправили; пусто — убрали
     std::function<QString(const core::Id &, std::int64_t start, std::int64_t end)> onTime;
     std::function<void(const QString &)> onBad;                // почему время не записано
     std::function<void(const core::Id &, const core::RichText &)> onLive;      // печатают: показать на видео, шага нет. Без номера — вернуть как было
@@ -90,6 +92,8 @@ private:
     QPointer<CueEditor> m_editor;
     TextCheck *m_spelling = nullptr;
     bool m_closing = false, m_byMouse = false;
+    bool onUnder(int row, int y);                              // y — на экране списка
+    bool m_pressedUnder = false;                               // щелчок пришёлся на английскую строку
     core::Id m_pressed;                                        // строка под первым щелчком
     static constexpr int kSide = 8, kBar = 3, kGap = 9, kPad = 4;
     std::vector<Row> m_rows;

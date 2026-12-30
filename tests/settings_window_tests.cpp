@@ -126,6 +126,9 @@ static void general(MainWindow &w, Settings &s) {
     g->verticalScrollBar()->setValue(g->verticalScrollBar()->maximum());
     save(*v, "set-general-end");
     g->verticalScrollBar()->setValue(0);
+    CHECK(g->autosave()->current() == 0 && !g->silent()->isEnabled() && g->silent()->isChecked());      // сохраняется сам — спрашивать нечего
+    g->autosave()->setCurrent(3);
+    CHECK(s.value("autosave").toString() == "off" && g->silent()->isEnabled() && !g->silent()->isChecked());
     click(g->silent());
     CHECK(s.value("saveSilently").toBool());
     // Время кадрами: сразу на счётчике, и обратно правой кнопкой по нему
@@ -183,7 +186,7 @@ static void general(MainWindow &w, Settings &s) {
     click(g->resetButton());
     if (g->question()) g->question()->buttons()[1]->click();
     CHECK(until([&] { return !s.value("saveSilently").toBool(); }));
-    CHECK(!g->silent()->isChecked() && g->notify()->isChecked() && g->tryButton()->isEnabled() && g->spot()->current() == 0 && s.value("undoSteps").toInt() == 750 && s.value("dictionary").toArray().size() == 1);
+    CHECK(g->autosave()->current() == 0 && !g->silent()->isEnabled() && g->notify()->isChecked() && g->tryButton()->isEnabled() && g->spot()->current() == 0 && s.value("undoSteps").toInt() == 750 && s.value("dictionary").toArray().size() == 1);
     s.set("undoSteps", 1000);
 }
 

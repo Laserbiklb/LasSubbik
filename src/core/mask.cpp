@@ -229,7 +229,7 @@ bool inMask(const MaskBox &b, const Mesh &mesh, const Spot &at, double &u, doubl
     Plane p;
     if (!planeOf(b.at, p)) return false;
     const Plane q = p.back();
-    if (q.depth(at.x, at.y) == 0) return false;
+    if (!(q.depth(at.x, at.y) * q.depth(b.at[0].x, b.at[0].y) > 0)) return false;       // за горизонтом рамки
     const Spot s = q(at.x, at.y);
     if (!std::isfinite(s.x) || !std::isfinite(s.y)) return false;
     u = s.x;
@@ -426,20 +426,21 @@ MaskCover coverOf(const MaskLook &l, const MaskBox &b, int w, int h, bool soft) 
         store(c, painted(l, c.w, c.h, std::max(b.w, b.h) / 2, [&](double u, double v) { const Spot k = bend(u, v); return Spot{k.x - left, k.y - top}; }));
         return c;
     }
-    // Мягкий: форма вписана в рамку поменьше и размыта внутри неё; у отдельных углов рамка — описанная
-    const double W = b.free ? x1 - x0 : b.w, H = b.free ? y1 - y0 : b.h;
+    // Мягкий: форма вписана в рамку поменьше и размыта внутри неё; у отдельных углов и у вытянутой за рамку — описанная
+    const bool around = b.free || spills(l.mesh);
+    const double W = around ? x1 - x0 : b.w, H = around ? y1 - y0 : b.h;
     const double inset = std::clamp(s, 0., std::max(0., std::floor(std::min(W, H) / 2) - 1)), radius = std::max(std::min(1., std::min(w, h) / 1080.), s / 2);
     c.step = std::max({1., radius / 8, W / 4096, H / 4096});       // широкое размытие мелких подробностей не хранит
     c.w = std::max(1, int(std::ceil(W / c.step - 1e-9)));
     c.h = std::max(1, int(std::ceil(H / c.step - 1e-9)));
-    const Spot corner = b.free ? Spot{x0, y0} : b.at[0];
+    const Spot corner = around ? Spot{x0, y0} : b.at[0];
     c.x = corner.x;
     c.y = corner.y;
-    c.turn = b.free ? 0 : b.turn;
+    c.turn = around ? 0 : b.turn;
     const double kx = (W - 2 * inset) / W, ky = (H - 2 * inset) / H;
     std::vector<float> a = painted(l, c.w, c.h, std::max(W, H) / 2 / c.step, [&](double u, double v) {
         Spot k{u * W, v * H};
-        if (b.free) { k = bend(u, v); k = {k.x - x0, k.y - y0}; }
+        if (around) { k = bend(u, v); k = {k.x - x0, k.y - y0}; }
         return Spot{(inset + k.x * kx) / c.step, (inset + k.y * ky) / c.step};
     });
     smooth(a, c.w, c.h, radius / c.step);
@@ -597,6 +598,41 @@ void freeCorners(Project &p, const Id &id) {
     if (!row.keys.empty()) m.keys.set("corners", std::move(row));
     setLook(m, l);
     p.put(std::move(m));
+}
+
+bool sameShape(const MaskLook &a, const MaskLook &b) {
+    return a.form == b.form && a.points == b.points && a.strokes == b.strokes && a.mesh == b.mesh && a.size == b.size && a.turn == b.turn && !a.corners && !b.corners;
+}
+bool dressMask(Project &p, const Id &id, const MaskLook &from, bool shape) {
+    const auto was = p.get<Mask>(id);
+    if (!was || !open(p, *was)) return false;
+    if (shape) straighten(p, id);                          // отдельные углы — в обычную рамку с тем же движением
+    changeMask(p, id, [&](MaskLook &l) {
+        l.way = from.way; l.strength = from.strength; l.soft = from.soft; l.color = from.color; l.quality = from.quality; l.hides = from.hides;
+        if (!shape) return;
+        l.form = from.form; l.points = from.points; l.strokes = from.strokes; l.mesh = from.mesh; l.size = from.size; l.turn = from.turn;
+        l.hints.reset();                                   // точки «это он» — про прежнюю форму
+    });
+    if (shape) {
+        Mask m = *p.get<Mask>(id);
+        for (const char *n : {"size", "turn", "form"}) m.keys.set(n, {});
+        if (from.corners) {                                // свои углы — вокруг своего места, и в каждой точке движения
+            Spot c;
+            for (const Spot &s : *from.corners) { c.x += s.x / 4; c.y += s.y / 4; }
+            MaskLook l = lookOf(m);
+            const auto around = [&](const Spot &at) { Corners r = *from.corners; for (Spot &s : r) s = {s.x + at.x - c.x, s.y + at.y - c.y}; return r; };
+            if (const Row *place = m.keys.find("place")) {
+                Row to = *place;
+                for (AnimKey &k : to.keys) { MaskLook x = l; setMaskValue(x, "place", k.value); x.corners = around(x.middle); k.value = maskValue(x, "corners"); }
+                m.keys.set("place", {});
+                m.keys.set("corners", std::move(to));
+            }
+            l.corners = around(l.middle);
+            setLook(m, l);
+        }
+        p.put(std::move(m));
+    }
+    return p.get<Mask>(id)->json().dump() != was->json().dump();
 }
 
 void straighten(Project &p, const Id &id) {
@@ -866,34 +902,54 @@ const Project &MaskDrag::to(const Where &w) {
     return m_now;
 }
 
-void pullPin(Mesh &m, int index, double u, double v) {
-    const Mesh was = m;
-    const Spot at = was.point(index);
-    const double du = std::clamp(u, 0., 1.) - at.x, dv = std::clamp(v, 0., 1.) - at.y;
-    const std::vector<int> group = was.moved(index);
-    const auto place = [&](double k) {
-        Mesh r = was;
-        for (const int i : group) {
-            const Spot f = was.flat(i), s = was.point(i);
-            r.off[std::size_t(i)] = {std::clamp(s.x + du * k, 0., 1.) - f.x, std::clamp(s.y + dv * k, 0., 1.) - f.y};
-        }
+namespace {
+// Лист нигде не складывается: площадь каждого места, как бы его ни тянули, остаётся с той же стороны
+bool whole(const Mesh &m) {
+    constexpr int kSteps = 6;
+    static const auto table = [] {
+        std::array<std::array<double, 8>, kSteps + 1> r{};
+        for (int i = 0; i <= kSteps; ++i) { const double t = double(i) / kSteps, s = 1 - t; r[std::size_t(i)] = {s * s * s, 3 * s * s * t, 3 * s * t * t, t * t * t, -3 * s * s, 3 * s * s - 6 * s * t, 6 * s * t - 3 * t * t, 3 * t * t}; }
         return r;
-    };
-    // Каждая клетка — выпуклая и не сплющена: лист нигде не складывается
-    const auto whole = [](const Mesh &x) {
-        const int cols = x.cols(), rows = x.rows();
-        const double gap = .0015 / std::max(1., (cols - 1) * (rows - 1) / 9.);
-        for (int j = 0; j + 1 < rows; ++j) for (int i = 0; i + 1 < cols; ++i) {
-            const Spot q[]{x.point(j * cols + i), x.point(j * cols + i + 1), x.point((j + 1) * cols + i + 1), x.point((j + 1) * cols + i)};
-            for (int k = 0; k < 4; ++k) { const Spot &a = q[k], &b = q[(k + 1) % 4], &c = q[(k + 2) % 4]; if ((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) < gap) return false; }
+    }();
+    const int cols = m.cols();
+    for (int pv = 0; pv + 1 < int(m.vs.size()); ++pv) for (int pu = 0; pu + 1 < int(m.us.size()); ++pu) {
+        std::array<Spot, 16> q;
+        for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) q[std::size_t(y * 4 + x)] = m.point((pv * 3 + y) * cols + pu * 3 + x);
+        const double flat = (m.us[std::size_t(pu) + 1] - m.us[std::size_t(pu)]) * (m.vs[std::size_t(pv) + 1] - m.vs[std::size_t(pv)]);
+        for (const auto &v : table) for (const auto &u : table) {
+            Spot a, b;
+            for (std::size_t y = 0; y < 4; ++y) for (std::size_t x = 0; x < 4; ++x) { const Spot &k = q[y * 4 + x]; const double du = u[4 + x] * v[y], dv = u[x] * v[4 + y]; a.x += k.x * du; a.y += k.y * du; b.x += k.x * dv; b.y += k.y * dv; }
+            if (a.x * b.y - a.y * b.x < .03 * flat) return false;
         }
-        return true;
-    };
+    }
+    return true;
+}
+// Дальше, чем лист выдержит, не тянется: стоит на последнем хорошем месте
+template <class F> void stretch(Mesh &m, const F &place) {
+    const Mesh was = m;
     m = place(1);
-    if (whole(m)) return;
+    if (whole(m) || !whole(was)) return;
     double lo = 0, hi = 1;
     for (int i = 0; i < 18; ++i) { const double k = (lo + hi) / 2; (whole(place(k)) ? lo : hi) = k; }
     m = place(lo);
+}
+constexpr double kFarOut = 6;      // дальше стольких рамок от края не тянется
+}  // namespace
+
+void pullPin(Mesh &m, int index, double u, double v) {
+    const Mesh was = m;
+    const Spot at = was.point(index), by{std::clamp(u, -kFarOut, 1 + kFarOut) - at.x, std::clamp(v, -kFarOut, 1 + kFarOut) - at.y};
+    const std::vector<int> group = was.moved(index);
+    stretch(m, [&](double k) { Mesh r = was; for (const int i : group) { r.off[std::size_t(i)].x += by.x * k; r.off[std::size_t(i)].y += by.y * k; } return r; });
+}
+void pullLeaf(Mesh &m, double u, double v, const Spot &by) {
+    const Mesh was = m;
+    const Spot to{std::clamp(by.x, -kFarOut, kFarOut), std::clamp(by.y, -kFarOut, kFarOut)};
+    stretch(m, [&](double k) { Mesh r = was; r.pull(u, v, {to.x * k, to.y * k}); return r; });
+}
+bool spills(const Mesh &m) {
+    if (m.bent()) for (int i = 0; i < m.cols() * m.rows(); ++i) if (const Spot s = m.point(i); s.x < -1e-6 || s.y < -1e-6 || s.x > 1 + 1e-6 || s.y > 1 + 1e-6) return true;
+    return false;
 }
 
 bool nudgeMasks(Project &p, const Picked &picked, std::int64_t time, double dx, double dy, bool record) {

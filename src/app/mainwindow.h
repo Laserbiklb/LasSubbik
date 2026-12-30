@@ -279,7 +279,9 @@ public:
     void addCue();
     void addCueAt(std::int64_t at, const core::Id &lane);     // lane — на какую дорожку, если там свободно
     CueList *cueList() const { return m_cues; }
-    QList<MenuItem> cueMenu(const core::Id &id); // правая кнопка по реплике в списке
+    QList<MenuItem> cueMenu(const core::Id &id);
+    void editOriginal(const core::Id &id);                     // правится только английский текст реплики
+    QList<MenuItem> originalMenu(const core::Id &id); // правая кнопка по реплике в списке
     QList<MenuItem> subsMenu();                  // «Автосубтитры ▾»
     Question *subsQuestion() const { return m_subsQuestion; }
     SubsInWindow *subsInWindow() const { return m_subsIn; }
@@ -570,12 +572,14 @@ private:
     std::optional<letters::Form> formOf(const core::Project &p, const core::Id &id);
     std::optional<letters::CaptionHit> formHit(const core::Project &p, const QPointF &px);
     static bool onMark(core::Project &p, const std::function<bool(core::Project &)> &f);
-    void markMenu(const QPoint &global);
+    void markMenu(const QPoint &global, const std::optional<QPointF> &px = {});     // px — щёлкнули по листу сетки
     core::FrameBox leanBox(const core::Project &p, const letters::Form &form) const;
     // Форма: у надписи и у картинки свои правила, а тянут одинаково
     bool leans(const core::Project &p, const core::Id &id) const;
     bool bent(const core::Project &p, const core::Id &id) const;
     static bool straighten(core::Project &p, const core::Id &id, bool mesh);
+    void addFormPoint(const QPointF &px);                      // новая точка сетки под мышью: надпись, картинка, вотермарка
+    MenuItem pointItem(const QPointF &px);
     void formGrips(const core::Project &p, engine::PreviewScene::Grips &g);    // углы или сетка того, чью форму тянут
     bool seeThrough(const core::Project &p, const core::Clip &c, std::int64_t at, const QPointF &px);          // здесь картинка прозрачная: щелчок достаётся тому, что под ней
     std::optional<core::FrameBox> clipBox(const core::Project &p, const core::Clip &c, std::int64_t at);       // рамка клипа на кадре; пусто — не видно
@@ -583,6 +587,9 @@ private:
     QPointF toView(const letters::Point &q) const;                             // точка кадра — на экране
     bool changeForm(const std::function<bool(core::Project &)> &f, const char *title, const char *refused = nullptr);
     core::Id m_captionOver;                   // над какой надписью мышь
+    std::optional<core::MaskLook> m_maskCopied;                // «Скопировать настройки» у маски
+    void pasteMask(const std::vector<core::Id> &to);
+    QList<MenuItem> maskPresets(const core::Id &from, const std::vector<core::Id> &to);
     std::optional<core::CueStyle> m_lookCopied;
     // Пресеты настроек, см. presetwork.cpp
     void linkPresets();
@@ -693,9 +700,10 @@ private:
     bool cancelClean();
     std::optional<QCursor> overClean(const QPointF &px, Qt::KeyboardModifiers k);
     void leaveClean();
-    bool twiceClean();
+    bool twiceClean(const QPointF &px);
+    void addMaskPoint(const QPointF &px);                      // новая точка сетки под мышью
     bool menuClean(const QPointF &px, const QPoint &global);
-    void maskMenu(const QPoint &global, bool list);
+    void maskMenu(const QPoint &global, bool list, const std::optional<QPointF> &px = {});
     bool nudgeMask(int dx, int dy, bool repeat);
     bool cleanKey(const core::Key &k);
     void takeMaskColor(const QPointF &px);

@@ -362,7 +362,7 @@ void Engine::draw(View &v, const PreviewScene &s) {
         for (const auto &l : g.lines) for (std::size_t i = 1; i < l.size(); ++i) m_d2d->DrawLine(there(l[i - 1]), there(l[i]), m_brush.Get(), 1.3f * k);
         if (!g.pins.empty()) {
             m_brush->SetColor(D2D1::ColorF(1, 1, 1));
-            for (const core::Spot &q : g.pins) m_d2d->FillEllipse(D2D1::Ellipse(there(q), 3.5f * k, 3.5f * k), m_brush.Get());
+            for (std::size_t i = 0; i < g.pins.size(); ++i) { const float wide = (g.knots.size() != g.pins.size() ? 3.5f : g.knots[i] ? 4.5f : 2.5f) * k; m_d2d->FillEllipse(D2D1::Ellipse(there(g.pins[i]), wide, wide), m_brush.Get()); }      // узлы крупнее ручек
             m_brush->SetColor(color(0x4d94ff));
         }
         for (const auto &h : g.hints) {

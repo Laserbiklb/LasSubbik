@@ -9,6 +9,8 @@
 #include "tasks.h"
 #include "toasts.h"
 #include <list>
+#include <QElapsedTimer>
+#include <QTimer>
 
 class Workspace : public QObject {
     Q_OBJECT
@@ -37,6 +39,10 @@ public:
     std::function<void(const core::fs::path &data)> onDrop;    // несохранённая работа этого проекта не нужна
     std::function<bool()> refuse;             // правда — сейчас править и сохранять нельзя (идёт запись)
     std::function<bool(const core::Project &)> allow;          // ложь — этой правки сейчас нельзя: маска занята слежением
+    std::function<bool()> later;              // правда — сохранять самим пока рано: идёт запись с микрофона
+    static void allowAutosave(bool on);       // сама программа включает, автотесты — только свои
+    bool savesItself() const;                 // этот проект сохраняется сам
+    void autosaveChanged();                   // настройку поменяли
     void whenIdle(std::function<void()> f);   // когда допишется проект
     std::function<void()> onUndo;             // сейчас будет отмена, повтор или переход по истории
 
@@ -85,7 +91,9 @@ private:
     void ask(const QString &title, const QString &text, const QList<Question::Answer> &a, const QString &check = {}, std::function<void()> cancel = {}, const Question::Extra &extra = {});
     void background(std::function<void()> work, std::function<void()> done);
     int unsavedRecordings() const;
-    void write(const QString &path, std::function<void()> then);
+    void write(const QString &path, std::function<void()> then, bool quiet = false);     // quiet — сама: без вопросов и окон
+    void planAutosave();
+    void autosave();
     void openRead(std::shared_ptr<Opening> o);
     void openCopy(std::shared_ptr<Opening> o);
     void openWork(std::shared_ptr<Opening> o);
@@ -113,7 +121,11 @@ private:
     std::vector<std::function<void()>> m_idle;
     std::list<std::thread> m_threads;
     bool m_busy = false;
-    int m_trouble = 0, m_restored = 0;
+    int m_trouble = 0, m_restored = 0, m_stuck = 0;            // m_stuck — «сам не сохранился»
+    QTimer m_auto;
+    QElapsedTimer m_dirtyFor, m_told;         // с первой несохранённой правки; с прошлого saved()
+    std::int64_t m_editSeen = 0;
+    bool m_quiet = false;                     // сохранялся сам, а saved() ещё не было
     core::fs::path m_lastFile;
 };
 

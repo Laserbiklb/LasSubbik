@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 // Раскрытая строка правки в списке реплик: текст, английский, начало и конец; оформление букв — в панели справа (looktab.h).
 #include "checker.h"
 #include "controls.h"
@@ -71,6 +72,11 @@ public:
     bool timesTouched() const;                             // время набрали, но не записали, и его можно разобрать
     void beginTime() { m_time[0]->setFocus(); m_time[0]->selectAll(); }
     void begin();                                              // фокус в поле, всё выделено
+    void beginOriginal();                                      // только английский: перевод виден строкой, времени и имени нет
+    bool only() const { return m_only; }
+    void showOriginal();
+    TextField *under() const { return m_under; }               // английский под переводом; пусто — его тут не показывают
+    std::optional<QString> newOriginal() const;                // поправленный; не трогали — пусто
     // Время или текст изменились со стороны; открытое поле не трогается
     void setTimes(const core::Cue &c);
     void setWho(const QString &name, int color);               // пусто — имени нет
@@ -107,7 +113,9 @@ private:
     const core::Id m_id;
     const core::Grid m_grid;
     const bool m_frames, m_video;
-    QString m_original;
+    QString m_original;                                        // на видео и таймлайне — строкой, без правки
+    TextField *m_under = nullptr;
+    bool m_only = false;
     std::int64_t m_start, m_end;
     CueField *m_field;
     Button *m_who;

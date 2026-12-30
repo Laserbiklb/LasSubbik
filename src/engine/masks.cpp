@@ -44,7 +44,7 @@ Masks::Masks(ID3D11Device *device, ID3D11DeviceContext *context) : m_device(devi
 
 const Masks::Ready *Masks::cover(const core::MaskLook &l, const core::MaskBox &b, int w, int h, bool soft) {
     soft = soft && core::softDots(l, w, h) > 1e-6;
-    const bool own = soft && !b.free;                  // считается в своей рамке: место и поворот не важны
+    const bool own = soft && !b.free && !core::spills(l.mesh);                  // считается в своей рамке: место и поворот не важны
     std::vector<double> k{double(w), double(h), soft ? l.soft : 0., double(l.form), own ? 1. : 0.};
     if (own) { k.push_back(b.w); k.push_back(b.h); }
     else for (const core::Spot &s : b.at) { k.push_back(s.x); k.push_back(s.y); }

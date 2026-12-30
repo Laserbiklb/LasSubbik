@@ -87,6 +87,16 @@ void MainWindow::makeSubs() {
         p.put(std::move(c));
         return m_workspace->edit(std::move(p), tx("step.cue.text"));
     };
+    m_cues->onOriginal = [this](const core::Id &id, const QString &s) {
+        core::Project p = m_workspace->project();
+        const auto was = p.get<core::Cue>(id);
+        if (!was || QString::fromStdString(was->original).trimmed().replace(u'\n', u' ') == s) return;
+        core::Cue c = *was;
+        c.original = s.toStdString();
+        c.originalWords = {};                                  // оформление было у прежних слов
+        p.put(std::move(c));
+        m_workspace->edit(std::move(p), tx("step.cue.original"));
+    };
     // Надпись на видео меняется, пока печатают. Всё стёрли — остаётся прежняя
     m_cues->onLive = [this](const core::Id &id, const core::RichText &t) {
         core::Project p = m_workspace->project();
@@ -131,6 +141,7 @@ void MainWindow::makeSubs() {
     };
     m_cues->onBad = [this](const QString &s) { m_hint->flash(s); };
     m_cues->menu = [this](const core::Id &id) { return cueMenu(id); };
+    m_cues->menuUnder = [this](const core::Id &id) { return originalMenu(id); };
     m_cues->onPick = [this](const core::Picked &s, const core::Id &id) {
         core::Picked units;                                    // вместе с соединёнными, как щелчок по таймлайну
         for (const core::Id &x : s) for (const core::Id &u : m_timeline->unit(x)) units.insert(u);
@@ -216,6 +227,7 @@ void MainWindow::makeLook() {
     m_look->placed = [this] { return m_videoText && !m_textLane; };
     m_look->typed = [this] { return videoText() ? videoText()->id() : m_cues && m_cues->editor() ? m_cues->editor()->id() : core::Id(); };
     m_look->refuse = [this] { return m_voice->refuse(); };
+    m_look->onOriginal = [this](const core::Id &id) { editOriginal(id); };
     m_look->onEdit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) { m_player->showLive(m_workspace->project()); showSubs(); } };
     m_look->onLive = [this](const core::Project &p) { m_player->showLive(p); showGrips(p); };
     m_look->shownAt = [this] {
@@ -269,6 +281,30 @@ void MainWindow::joinCue(const core::Id &id) {
     if (core::joinCue(p, id) && m_workspace->edit(std::move(p), tx("cue.join"))) m_timeline->setPicked({id});
 }
 
+// Правится только английский: в списке слева
+void MainWindow::editOriginal(const core::Id &id) {
+    if (m_voice->refuse()) return;
+    if (!optionOn(m_settings, "showOriginal")) m_settings.set(QStringLiteral("showOriginal"), true);
+    if (m_panel[int(Panel::Left)].hidden) setPanelVisible(Panel::Left, true);
+    finishText(true);
+    m_cues->editOriginal(id);
+}
+// Правая кнопка по серой строке: только о ней
+QList<MenuItem> MainWindow::originalMenu(const core::Id &id) {
+    const auto c = m_workspace->project().get<core::Cue>(id);
+    const auto t = c ? m_workspace->project().get<core::Track>(c->track) : nullptr;
+    const bool open = t && !t->locked;
+    QList<MenuItem> l;
+    const auto item = [&](const char *text, bool can, std::function<void()> run) { MenuItem m; m.text = tx(text); m.enabled = can; m.run = std::move(run); l << m; };
+    if (!c) return l;
+    item("cue.original.edit", open, [this, id] { editOriginal(id); });
+    item("cue.original.copy", true, [this, s = QString::fromStdString(c->original).trimmed()] { QApplication::clipboard()->setText(s); m_hint->flash(tx("cue.original.copied")); });
+    l << MenuItem::separator();
+    item("cue.original.drop", open, [this, id] { if (!m_voice->refuse()) m_cues->onOriginal(id, {}); });
+    item("cue.original.hide", true, [this] { m_settings.set(QStringLiteral("showOriginal"), false); });
+    return l;
+}
+
 QList<MenuItem> MainWindow::cueMenu(const core::Id &id) {
     const core::Project &p = m_workspace->project();
     const auto c = p.get<core::Cue>(id);
@@ -277,6 +313,7 @@ QList<MenuItem> MainWindow::cueMenu(const core::Id &id) {
     QList<MenuItem> l;
     const auto item = [&](const char *text, std::function<void()> run, bool ready = true, bool on = false) { MenuItem m; m.text = tx(text); m.enabled = bool(run); if (!ready) m.hint = tx("not.ready"); m.checked = on; m.run = std::move(run); l << m; };
     item("cue.edit", open ? std::function<void()>([this, id] { m_cues->edit(id); }) : nullptr);
+    item(foreign ? "cue.original.edit" : "cue.original.add", open ? std::function<void()>([this, id] { editOriginal(id); }) : nullptr);
     l << whoItem();
     l << MenuItem::separator();
     if (foreign) item("cue.original.copy", [this, s = QString::fromStdString(c->original).trimmed()] { QApplication::clipboard()->setText(s); m_hint->flash(tx("cue.original.copied")); });

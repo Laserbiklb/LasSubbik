@@ -353,15 +353,7 @@ bool MainWindow::pressDecor(const QPointF &px, Qt::KeyboardModifiers k) {
     using H = letters::CaptionHit;
     if (const H h = markHit(px); h.what) {
         if (m_player->playing()) m_player->pause();
-        if (m_forming == Forming::Mesh && h.shape() && (k & Qt::AltModifier)) {        // новые линии через это место
-            const auto form = formOf(m_workspace->project(), core::kMark);
-            const QPointF q = inFrame(px);
-            const core::Spot own = rideOfCue(m_workspace->project(), core::kMark).back({q.x(), q.y()});
-            double u = 0, v = 0;
-            const bool on = form && form->at(own.x, own.y, u, v);
-            changeForm([&](core::Project &p) { return on && onMark(p, [&](core::Project &stage) { letters::unbend(stage, core::kMark, *letters::systemFonts()); return letters::splitMesh(stage, core::kMark, 0, u, v); }); }, "step.form.mesh", "form.line.no");
-            return true;
-        }
+        if (m_forming == Forming::Mesh && h.shape() && (k & Qt::AltModifier)) { addFormPoint(px); return true; }
         m_decor->choose(DecorTab::What::Mark);
         H grab = h;
         const bool still = !core::markOf(m_workspace->project()).corners;
@@ -492,7 +484,7 @@ bool MainWindow::menuDecor(const QPointF &px, const QPoint &global) {
         }
         if (m_player->playing()) m_player->pause();
         m_decor->choose(DecorTab::What::Mark);
-        markMenu(global);
+        markMenu(global, h.what == letters::CaptionHit::Leaf ? std::optional(px) : std::nullopt);
         return true;
     }
     core::Id id = inkAt(px).drawing;
@@ -504,10 +496,11 @@ bool MainWindow::menuDecor(const QPointF &px, const QPoint &global) {
 }
 
 // Глава «Рисунки, картинки, оформление», «Водяной знак на видео»
-void MainWindow::markMenu(const QPoint &global) {
+void MainWindow::markMenu(const QPoint &global, const std::optional<QPointF> &px) {
     auto *m = new Menu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
     QList<MenuItem> l{readItem(), MenuItem::separator()};
+    if (px) { l.prepend(MenuItem::separator()); l.prepend(pointItem(*px)); }
     const auto add = [&](const char *text, bool on, bool can, std::function<void()> run) { MenuItem i; i.text = tx(text); i.checked = on; i.enabled = can; i.run = std::move(run); l << i; };
     const auto mode = [&](const char *text, Forming what) { const bool on = m_forming == what && m_formed == core::kMark; add(text, on, true, [this, what, on] { setForming(on ? core::Id() : core::kMark, on ? Forming::None : what); }); };
     const auto off = [&](const char *title, bool mesh, bool can) { add(title, false, can, [this, title, mesh] { changeForm([mesh](core::Project &p) { return straighten(p, core::kMark, mesh); }, title); }); };

@@ -512,7 +512,7 @@ void MainWindow::formGrips(const core::Project &p, engine::PreviewScene::Grips &
     const core::Ride ride = rideOfCue(p, m_formed);
     if (m_forming == Forming::Corners) { g.box = core::carried(leanBox(p, *form), ride); g.handles = g.corners = g.free = true; for (const auto &l : form->edge()) { auto &to = g.lines.emplace_back(); for (const auto &q : l) to.push_back(ride.plane(q.x, q.y)); } return; }
     for (const auto &l : form->lines()) { auto &to = g.lines.emplace_back(); for (const auto &q : l) to.push_back(ride.plane(q.x, q.y)); }
-    for (const auto &q : form->pins()) g.pins.push_back(ride.plane(q.x, q.y));
+    for (const auto &q : form->pins()) { g.knots.push_back(char(form->mesh().knot(int(g.pins.size())))); g.pins.push_back(ride.plane(q.x, q.y)); }
 }
 
 // Углы перспективы с полем; у согнутой — на самом её крае, без поля
@@ -522,6 +522,32 @@ core::FrameBox MainWindow::leanBox(const core::Project &p, const letters::Form &
     const auto q = form.corners(f.w > 0 && !form.bent() ? kPad * m_preview->devicePixelRatioF() * p.settings()->width / f.w : 0);
     for (std::size_t i = 0; i < 4; ++i) { b.x[i] = q[i].x; b.y[i] = q[i].y; }
     return b;
+}
+
+// Новая точка сетки у надписи, картинки или вотермарки: через это место идут новые линии, форма та же
+void MainWindow::addFormPoint(const QPointF &px) {
+    if (m_forming != Forming::Mesh || m_voice->refuse()) return;
+    const core::Id id = m_formed;
+    const core::Project &now = m_workspace->project();
+    const auto form = formOf(now, id);
+    const core::Rect f = m_player->frameRect();
+    const auto s = now.settings();
+    double u = 0, v = 0;
+    const core::Spot own = rideOfCue(now, id).back({(px.x() - f.x) * s->width / std::max(1, f.w), (px.y() - f.y) * s->height / std::max(1, f.h)});
+    const bool on = form && form->at(own.x, own.y, u, v);
+    changeForm([&](core::Project &p) {
+        if (!on) return false;
+        if (id == core::kMark) return onMark(p, [&](core::Project &stage) { letters::unbend(stage, id, *letters::systemFonts()); return letters::splitMesh(stage, id, 0, u, v); });
+        if (const auto c = p.get<core::Clip>(id)) { letters::unbendPicture(p, id, shapeOf(c->media)); return letters::splitPicture(p, id, m_player->place(), u, v); }
+        letters::unbend(p, id, *letters::systemFonts());
+        return letters::splitMesh(p, id, m_player->place(), u, v);
+    }, "step.form.mesh", "form.line.no");
+}
+MenuItem MainWindow::pointItem(const QPointF &px) {
+    MenuItem i;
+    i.text = tx("form.point.add");
+    i.run = [this, px] { addFormPoint(px); };
+    return i;
 }
 
 bool MainWindow::pressCaption(const QPointF &px, Qt::KeyboardModifiers k) {
@@ -538,21 +564,7 @@ bool MainWindow::pressCaption(const QPointF &px, Qt::KeyboardModifiers k) {
     if (m_player->playing()) m_player->pause();
     if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
     m_captionOver = id;
-    if (m_forming == Forming::Mesh && hit.shape() && (k & Qt::AltModifier)) {          // новые линии через это место
-        const auto form = formOf(m_workspace->project(), id);
-        const core::Rect f = m_player->frameRect();
-        const auto s = m_workspace->project().settings();
-        double u = 0, v = 0;
-        const core::Spot own = rideOfCue(m_workspace->project(), id).back({(px.x() - f.x) * s->width / f.w, (px.y() - f.y) * s->height / f.h});
-        const bool on = form && form->at(own.x, own.y, u, v);
-        changeForm([&, cue = id](core::Project &p) {
-            if (!on) return false;
-            if (const auto c = p.get<core::Clip>(cue)) { letters::unbendPicture(p, cue, shapeOf(c->media)); return letters::splitPicture(p, cue, m_player->place(), u, v); }
-            letters::unbend(p, cue, *letters::systemFonts());
-            return letters::splitMesh(p, cue, m_player->place(), u, v);
-        }, "step.form.mesh", "form.line.no");
-        return true;
-    }
+    if (m_forming == Forming::Mesh && hit.shape() && (k & Qt::AltModifier)) { addFormPoint(px); return true; }
     if (hit.what == H::Corner && (k & Qt::ControlModifier)) hit.what = H::Lean;         // угол перспективы без особого режима
     m_caption.emplace(CaptionPress{px, id, hit, bool(k & Qt::ShiftModifier), nullptr, nullptr});
     showGrips(m_workspace->project());
@@ -638,7 +650,8 @@ bool MainWindow::twiceCaption(const QPointF &px) {
     using H = letters::CaptionHit;
     const auto [id, hit] = captionAt(px);
     m_caption.reset();
-    if (hit.shape()) return false;                 // второе нажатие по листу — обычное
+    if (m_forming == Forming::Mesh && hit.shape()) { if (hit.what == H::Leaf) addFormPoint(px); return true; }        // по листу сетки — новая точка
+    if (hit.shape()) return false;                 // второе нажатие по углу — обычное
     if (!hit.what || hit.what == H::Turn) return hit.what;
     if (hit.what == H::Side && !m_voice->refuse()) {
         core::Project p = m_workspace->project();
@@ -747,7 +760,10 @@ bool MainWindow::menuCaption(const QPointF &px, const QPoint &global) {
     if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));      // внутри выделения оно остаётся
     auto *m = new Menu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
-    m->set(captionMenu(id));
+    QList<MenuItem> l = captionMenu(id);
+    if (hit.what == letters::CaptionHit::Leaf) { if (!l.isEmpty()) l.prepend(MenuItem::separator()); l.prepend(pointItem(px)); }
+    if (l.isEmpty()) { delete m; return true; }        // у картинки своё меню — на «Видео и картинках»
+    m->set(l);
     m->popupAt(global);
     return true;
 }

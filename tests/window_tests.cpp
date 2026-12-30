@@ -733,6 +733,28 @@ static void projects() {
         CHECK(!w.workspace().question() && until([&] { return !w.editing(); }));
         s.set("saveSilently", false);
 
+        // Сохраняется сам: правка — и через несколько секунд она в файле; закрыли раньше — тоже без вопроса
+        Workspace::allowAutosave(true);
+        w.commands().trigger("open");
+        CHECK(until([&] { return w.editing(); }) && w.workspace().savesItself() && !w.unsavedDot());
+        put(w, 646);
+        CHECK(w.unsavedDot() && until([&] { return !w.unsavedDot(); }, 15000));
+        CHECK(core::loadProject(one.toStdWString()).state.project.settings()->width == 646 && !w.workspace().question());
+        w.commands().trigger("undo");
+        CHECK(w.unsavedDot() && wide(w) == 644);
+        s.set("autosave", "off");
+        CHECK(!w.workspace().savesItself());
+        w.close();
+        QTest::qWait(50);
+        CHECK(w.workspace().question() != nullptr);
+        if (w.workspace().question()) { QTest::keyClick(w.workspace().question(), Qt::Key_Escape); QTest::qWait(40); }
+        s.set("autosave", "now");
+        w.close();
+        CHECK(!w.workspace().question() && until([&] { return !w.editing(); }));
+        CHECK(core::loadProject(one.toStdWString()).state.project.settings()->width == 644);
+        Workspace::allowAutosave(false);
+        s.remove("autosave");
+
         // Открыть нельзя: текущий проект остаётся
         w.workspace().open(one);
         CHECK(until([&] { return w.editing(); }) && wide(w) == 644);

@@ -140,6 +140,12 @@ std::shared_ptr<const core::Person> LookTab::person(bool *all) const {
     return who;
 }
 
+// Выбрана одна незапертая реплика, и у неё есть английский текст
+bool LookTab::translated() const {
+    const auto c = onOriginal && m_all == 1 && !m_picked.empty() ? m_project.get<core::Cue>(m_current) : nullptr;
+    return c && c->original.find_first_not_of(" \t\r\n") != std::string::npos;
+}
+
 QString LookTab::shape() const {
     bool same = false;
     const auto who = person(&same);
@@ -147,6 +153,7 @@ QString LookTab::shape() const {
     if (who) r += QString::fromStdString(who->name) + QStringLiteral(" %1 %2 ").arg(who->color).arg(same);
     const core::CueStyle s = style();
     r += s.box ? u'1' : u'0';
+    if (translated()) r += u'E';
     return r + (m_lettersOn ? QStringLiteral("L") : m_lettersSome ? QStringLiteral("l") : QString());
 }
 
@@ -362,6 +369,11 @@ void LookTab::whose(QBoxLayout *v) {
     of->setObjectName(QStringLiteral("cueOf"));
     h->addWidget(of);
     v->addLayout(h);
+    if (translated()) {
+        auto *b = new Button(Button::Normal, tx("cue.original.edit"));
+        connect(b, &QAbstractButton::clicked, this, [this] { if (m_current) onOriginal(m_current); });
+        v->addWidget(b);
+    }
     v->addWidget(new board::Rule(4));
     m_fill.push_back([this, title, of] {
         const auto c = m_current ? m_project.get<core::Cue>(m_current) : nullptr;
