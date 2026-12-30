@@ -362,7 +362,11 @@ bool MainWindow::pressDecor(const QPointF &px, Qt::KeyboardModifiers k) {
             return true;
         }
         m_decor->choose(DecorTab::What::Mark);
-        m_markPress.emplace(MarkPress{px, h, nullptr, 1, {}});
+        H grab = h;
+        const bool still = !core::markOf(m_workspace->project()).corners;
+        if (still && h.what == H::Corner && (k & Qt::ControlModifier)) grab.what = H::Lean;           // то же, что у надписи: Ctrl — перспектива, Shift — растянуть
+        m_markPress.emplace(MarkPress{px, grab, nullptr, 1, {}});
+        m_markPress->shift = still && grab.what == H::Corner && (k & Qt::ShiftModifier);
         showGrips(m_workspace->project());
         return true;
     }
@@ -410,7 +414,7 @@ bool MainWindow::pullDecor(const QPointF &px, Qt::KeyboardModifiers k) {
             const core::FrameBox b = captionBox(p, *s);
             m.middle = {b.cx, b.cy};
             m.far_ = std::max(1., std::hypot(from.x() - b.cx, from.y() - b.cy));
-        } else m.drag = std::make_unique<letters::CaptionDrag>(core::markStage(p, was), core::Picked{core::kMark}, core::kMark, m.hit, false, from.x(), from.y(), 0, letters::systemFonts(), false, markShown(p) ? markShown(p)->ride : std::nullopt);
+        } else m.drag = std::make_unique<letters::CaptionDrag>(core::markStage(p, was), core::Picked{core::kMark}, core::kMark, m.hit, m.shift, from.x(), from.y(), 0, letters::systemFonts(), false, markShown(p) ? markShown(p)->ride : std::nullopt);
         m.on = true;
     }
     core::WaterMark now = was;
@@ -459,12 +463,12 @@ bool MainWindow::cancelDecor() {
     return true;
 }
 
-std::optional<QCursor> MainWindow::overDecor(const QPointF &px) {
+std::optional<QCursor> MainWindow::overDecor(const QPointF &px, Qt::KeyboardModifiers k) {
     using H = letters::CaptionHit;
     const H h = markHit(px);
     if (bool(h.what) != m_markOver) { m_markOver = h.what; showGrips(m_workspace->project()); }
     if (h.what == H::Turn) return turnCursor();
-    if (h.what == H::Lean || h.what == H::Pin) return QCursor(Qt::CrossCursor);
+    if (h.what == H::Lean || h.what == H::Pin || (h.what == H::Corner && (k & Qt::ControlModifier) && !core::markOf(m_workspace->project()).corners)) return QCursor(Qt::CrossCursor);
     if (h.what == H::Leaf) return QCursor(Qt::SizeAllCursor);
     if (h.what == H::Body) return core::markOf(m_workspace->project()).corners ? QCursor(Qt::ArrowCursor) : QCursor(Qt::SizeAllCursor);
     if (h.what == H::Corner) {                     // повёрнутый знак — по-своему

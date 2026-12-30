@@ -88,7 +88,7 @@ void MainWindow::makePro() {
         // Взяли на видео — стрелки двигают это, пока не увели курсор времени и не выбрали другое
         const auto took = [this](bool on) { m_heldOn = on ? std::optional(std::pair(m_timeline->picked(), m_player->cursor())) : std::nullopt; return on; };
         if (m_tab == Tab::Clean) { if (!m_take) return took(pressClean(px, k, false)); takeColor(px); return true; }
-        return took(captionFirst(px) ? pressCaption(px, k) : !m_take && pressDecor(px, k) ? true : pressFrame(px));
+        return took(captionFirst(px) ? pressCaption(px, k) : !m_take && pressDecor(px, k) ? true : pressFrame(px, k));
     };
     m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_burn) pullBurn(px); else if (m_frameBox) frameBoxPull(px, false); else if (m_pencil) pullInk(px, k); else if (m_tab == Tab::Clean) pullClean(px, k); else if (m_caption) pullCaption(px, k); else if (!pullDecor(px, k)) pullFrame(px, k); };
     m.drop = [this](const QPointF &px) { const bool took = m_heldOn.has_value(); if (m_burn) dropBurn(px); else if (m_frameBox) frameBoxDrop(px); else if (m_pencil) dropInk(px); else if (m_tab == Tab::Clean) dropClean(px); else if (m_caption) dropCaption(); else if (!dropDecor()) dropFrame(px); if (took) m_heldOn = std::pair(m_timeline->picked(), m_player->cursor()); };        // новая маска или нижняя под верхней выделяются только сейчас
@@ -99,8 +99,8 @@ void MainWindow::makePro() {
         if (m_tab == Tab::Clean) return m_take ? QCursor(Qt::CrossCursor) : overClean(px, k);
         if (captionFirst(px)) return overCaption(px, k);
         if (m_captionOver) { m_captionOver = {}; showGrips(m_workspace->project()); }
-        if (!m_take) if (const auto c = overDecor(px)) return c;
-        return overFrame(px);
+        if (!m_take) if (const auto c = overDecor(px, k)) return c;
+        return overFrame(px, k);
     };
     m.wheel = [this](double turn, Qt::KeyboardModifiers k) { if (!previewFull() || k & Qt::ControlModifier || m_player->zoom().k > 1) return false; fullWheel(turn); return true; };
     m.twice = [this](const QPointF &px) { if (previewFull()) { QTimer::singleShot(0, this, [this] { setPreviewFull(false); }); return true; } if (m_frameBox || m_burn || m_pencil || m_take || m_player->empty()) return false;
@@ -327,7 +327,14 @@ core::Id MainWindow::clipUnder(const QPointF &px) {
     return {};
 }
 
-bool MainWindow::pressFrame(const QPointF &px) {
+// Ctrl над углом выбранной картинки: дальше его тянут отдельно от остальных
+bool MainWindow::leanable(Qt::KeyboardModifiers k) const {
+    const auto c = k & Qt::ControlModifier ? m_workspace->project().get<core::Clip>(gripClip()) : nullptr;
+    const auto t = c ? m_workspace->project().get<core::Track>(c->track) : nullptr;
+    return t && t->type == int(core::TrackType::Image) && !t->locked;
+}
+
+bool MainWindow::pressFrame(const QPointF &px, Qt::KeyboardModifiers k) {
     if (m_take) { takeColor(px); return true; }
     if (m_tab != Tab::Decor || previewFull() || m_player->empty() || m_player->recording()) return false;
     core::GripHit hit;
@@ -344,6 +351,11 @@ bool MainWindow::pressFrame(const QPointF &px) {
         const auto t = m_workspace->project().get<core::Track>(c->track);
         if (t->type == int(core::TrackType::Video)) return true;
         if (gripBox(m_workspace->project())) hit = {core::GripHit::Body, -1};
+    }
+    if (mine && hit.what == core::GripHit::Corner && leanable(k)) {         // угол перспективы без особого режима, как у надписи
+        if (m_player->playing()) m_player->pause();
+        m_caption.emplace(CaptionPress{px, gripClip(), {letters::CaptionHit::Lean, hit.corner}, false, nullptr, nullptr});
+        return true;
     }
     m_press = FramePress{px, hit, mine && hit.what == core::GripHit::Body, nullptr};
     return true;
@@ -438,7 +450,7 @@ bool MainWindow::cancelFrame() {
     return true;
 }
 
-std::optional<QCursor> MainWindow::overFrame(const QPointF &px) {
+std::optional<QCursor> MainWindow::overFrame(const QPointF &px, Qt::KeyboardModifiers k) {
     if (m_take) return QCursor(Qt::CrossCursor);
     const auto b = gripBox(m_workspace->project());
     if (!b) return {};
@@ -446,6 +458,7 @@ std::optional<QCursor> MainWindow::overFrame(const QPointF &px) {
     if (h.what == core::GripHit::Turn) return turnCursor();
     if (h.what == core::GripHit::Body) return QCursor(Qt::SizeAllCursor);
     if (h.what != core::GripHit::Corner) return {};
+    if (leanable(k)) return QCursor(Qt::CrossCursor);
     // Куда смотрит угол на экране: у повёрнутого видео — по-своему
     const core::Way way = core::cornerWay({b->x[0], b->x[1], b->x[2], b->x[3]}, {b->y[0], b->y[1], b->y[2], b->y[3]}, h.corner);
     const double a = std::remainder(std::atan2(way.y, way.x) * 180 / 3.14159265358979, 180);

@@ -310,6 +310,20 @@ static void turning() {
     CHECK(wayOf(*p.get<Mask>(c)) == MaskWay::Lead);
 }
 
+// Ровная перспектива: сосед по верхней стороне идёт навстречу, остальные стоят
+static void evenLean() {
+    Project p;
+    Track lane; lane.id = {8, 1}; lane.type = int(TrackType::Mask); p.put(lane);
+    Mask m; m.id = {8, 3}; m.track = lane.id; m.end = kFlicks; p.put(m);
+    const double w = p.settings()->width, h = p.settings()->height;
+    const MaskBox b = maskBox(m, lookOf(m), 0, w, h);
+    MaskDrag d(p, {m.id}, m.id, {MaskHit::Lean, 0}, b.at[0].x, b.at[0].y, 0, false);
+    const Project q = d.to({b.at[0].x + 30, b.at[0].y + 4, false, false, true});
+    const auto k = q.get<Mask>(m.id);
+    const MaskBox z = maskBox(*k, lookOf(*k), 0, w, h);
+    CHECK(std::abs(z.at[0].x - b.at[0].x - 30) < .5 && std::abs(z.at[1].x - b.at[1].x + 30) < .5 && std::abs(z.at[0].y - b.at[0].y) < .5 && std::abs(z.at[2].x - b.at[2].x) < .5 && std::abs(z.at[3].y - b.at[3].y) < .5);
+}
+
 // «Стереть» и невидимую маску под карандашом видно цветом, форма та же; остальные — как есть
 static void veils() {
     Project p;
@@ -327,7 +341,7 @@ static void veils() {
 }
 
 int main() {
-    veils();
+    veils(); evenLean();
     turning();
     record();
     edges();

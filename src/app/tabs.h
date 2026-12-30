@@ -28,6 +28,7 @@ protected:
     void paintEvent(QPaintEvent *) override;
 
 private:
+    void fitSides();
     class QScrollArea *m_pages[kTabs]{};
     Tab m_tab = Tab::Subs;
 };

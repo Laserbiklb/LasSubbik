@@ -877,10 +877,12 @@ static void cuePanel(const QDir &d) {
         const auto styles = [&] { return a.control<ComboBox>("Стиль"); };
         const auto size = [&](const Id &id) { return styleOf(p, *p.get<Cue>(id)).size; };
         CHECK(styles()->items() == QStringList({"Автосубтитры", "Свой стиль"}) && styles()->shown() == "Автосубтитры" && a.level() == Level::All);
+        const auto head = [&](const char *n) { QString s; for (QWidget *x : right.page(Tab::Subs)->findChildren<QWidget *>(QString::fromLatin1(n))) if (auto *l = dynamic_cast<Label *>(x); l && l->isVisibleTo(right.page(Tab::Subs))) s = l->text(); return s; };
+        CHECK(head("cueTitle") == QString::fromStdString(p.get<Cue>(c.id)->text).simplified() && head("cueOf") == "все автосубтитры");
         type("Размер", 70);
         CHECK(size(c.id) == 70 && size(two.id) == 70 && p.get<Cue>(c.id)->style.isNull());
         a.pickStyle(1); settle();
-        CHECK(a.level() == Level::Cue && styles()->shown() == "Свой стиль" && !p.get<Cue>(c.id)->style.isNull());
+        CHECK(a.level() == Level::Cue && styles()->shown() == "Свой стиль" && !p.get<Cue>(c.id)->style.isNull() && head("cueOf") == "только эта");
         type("Размер", 33);
         CHECK(size(c.id) == 33 && size(two.id) == 70 && a.menu().last().text == "Сделать таким вид автосубтитров");
         a.menu().last().run(); settle();
@@ -889,7 +891,10 @@ static void cuePanel(const QDir &d) {
         type("Размер", 44);
         a.pickStyle(0); settle();
         CHECK(p.get<Cue>(c.id)->style.isNull() && size(c.id) == 33);
+        a.show(p, {c.id, two.id}, c.id); settle();
+        CHECK(head("cueTitle") == "Выбрано: 2" && head("cueOf") == "все автосубтитры");
         a.show(p, {}, {}); settle();
+        CHECK(head("cueTitle") == "Надпись" && head("cueOf") == "не выбрана");
         CHECK(!styles()->isEnabled() && !a.control<NumberField>("Размер")->isEnabled() && !a.control<Button>("Добавить")->isEnabled());
         shot("ProCue-не-выбрано", 431);
         p = kept;

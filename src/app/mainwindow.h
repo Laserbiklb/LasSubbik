@@ -704,7 +704,7 @@ private:
     std::optional<QPointF> m_ring;                             // круг ластика, доли кадра
     struct InkShift { QPointF px; core::InkHit hit; core::Project now; bool on = false; };
     std::optional<InkShift> m_shift;                           // рисунок без карандаша: перенос и размер
-    struct MarkPress { QPointF px; letters::CaptionHit hit; std::unique_ptr<letters::CaptionDrag> drag; double far_ = 1; QPointF middle; core::Project now; bool on = false; };
+    struct MarkPress { QPointF px; letters::CaptionHit hit; std::unique_ptr<letters::CaptionDrag> drag; double far_ = 1; QPointF middle; core::Project now; bool on = false;  bool shift = false; };
     std::optional<MarkPress> m_markPress;
     bool m_markOver = false;
     bool m_coverBusy = false;
@@ -738,7 +738,7 @@ private:
     bool pullDecor(const QPointF &px, Qt::KeyboardModifiers k);
     bool dropDecor();
     bool cancelDecor();
-    std::optional<QCursor> overDecor(const QPointF &px);
+    std::optional<QCursor> overDecor(const QPointF &px, Qt::KeyboardModifiers k);
     bool menuDecor(const QPointF &px, const QPoint &global);
     void inkMenu(const QPoint &global);
     enum class CutCan { No, Cut, Return, Busy, Locked };
@@ -768,11 +768,12 @@ private:
     void showGrips(const core::Project &p);
     core::GripHit gripAt(const core::FrameBox &b, const QPointF &px) const;
     core::Id clipUnder(const QPointF &px);
-    bool pressFrame(const QPointF &px);
+    bool pressFrame(const QPointF &px, Qt::KeyboardModifiers k);
+    bool leanable(Qt::KeyboardModifiers k) const;
     void pullFrame(const QPointF &px, Qt::KeyboardModifiers k);
     void dropFrame(const QPointF &px);
     bool cancelFrame();
-    std::optional<QCursor> overFrame(const QPointF &px);
+    std::optional<QCursor> overFrame(const QPointF &px, Qt::KeyboardModifiers k);
     void changePace(const std::vector<core::Id> &clips, const ProTab::Change &f, bool drop, const QString &merge);
     void replaceClip(const core::Id &clip);
     // Составные клипы

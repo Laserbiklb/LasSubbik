@@ -4,6 +4,7 @@
 #include <QBoxLayout>
 #include <cstring>
 #include <QScrollArea>
+#include <QScrollBar>
 
 using namespace theme;
 
@@ -264,6 +265,7 @@ SidePanel::SidePanel(bool left, QWidget *parent) : QWidget(parent) {
         s->setWidget(left ? leftPage(Tab(i)) : rightPage(Tab(i)));
         s->setVisible(i == 0);
         m_pages[i] = s;
+        connect(s->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this] { fitSides(); });
     }
 }
 
@@ -283,9 +285,19 @@ void SidePanel::resizeEvent(QResizeEvent *) {
     const int side = width() < 280 ? 8 : 12;
     for (QScrollArea *s : m_pages) {
         s->widget()->layout()->setSpacing(height() < 400 ? 4 : 6);
-        s->widget()->layout()->setContentsMargins(side, 10, side, 10);
         for (QWidget *l : s->widget()->findChildren<QWidget *>(QStringLiteral("name"))) l->setFixedWidth(side == 8 ? 72 : 80);
         s->setGeometry(rect());
+    }
+    fitSides();
+}
+
+// Полоса прокрутки стоит в правом поле: есть она или нет, настройки на том же месте
+void SidePanel::fitSides() {
+    const int side = width() < 280 ? 8 : 12;
+    for (QScrollArea *s : m_pages) {
+        const QScrollBar *b = s->verticalScrollBar();
+        const QMargins now(side, 10, b->maximum() > b->minimum() ? qMax(0, side - b->sizeHint().width()) : side, 10);
+        if (QLayout *l = s->widget()->layout(); l->contentsMargins() != now) l->setContentsMargins(now);
     }
 }
 

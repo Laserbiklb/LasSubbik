@@ -343,12 +343,29 @@ void LookTab::words(QBoxLayout *v) {
     h->addWidget(back, 1);
 }
 
-// Ничего не выбрано: панель серая, и видно почему
+// Шапка, как у звука и видео: что выбрано и чей вид меняется
 void LookTab::whose(QBoxLayout *v) {
-    if (m_all || m_lettersOn) return;
-    auto *l = new Label(tx("look.pick"), 13, 400, kWhite);
-    l->setWrap(1.35);
-    v->addWidget(l);
+    if (m_lettersOn) return;                                   // у выделенных букв шапка своя
+    auto *h = new QHBoxLayout;
+    h->setSpacing(8);
+    auto *title = new Label({}, 13, 600);
+    title->setObjectName(QStringLiteral("cueTitle"));
+    title->setFixedHeight(28);
+    title->setElide(true);
+    h->addWidget(title, 1);
+    auto *of = new Label({}, 13, 400, kGray);
+    of->setObjectName(QStringLiteral("cueOf"));
+    h->addWidget(of);
+    v->addLayout(h);
+    v->addWidget(new board::Rule(4));
+    m_fill.push_back([this, title, of] {
+        const auto c = m_current ? m_project.get<core::Cue>(m_current) : nullptr;
+        const QString text = c ? QString::fromStdString(c->text).simplified() : QString();
+        title->setText(m_all > 1 ? tx("look.head.many").arg(m_all) : c ? text : tx("look.head.none"));
+        title->setToolTip(m_all == 1 ? text : QString());
+        of->setText(tx(!m_all ? "look.of.none" : m_picked.empty() ? "look.of.locked" : m_level == core::Level::All ? "look.of.auto" : m_level == core::Level::Person ? "look.of.person" : m_all > 1 ? "look.of.these" : "look.of.this"));
+        of->updateGeometry();
+    });
 }
 
 core::Project LookTab::withFont(const QString &name) const {
@@ -449,7 +466,7 @@ void LookTab::buildRight() {
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(6);
     whose(v);
-    if (m_lettersOn) onlyLetters(v);
+    if (m_lettersOn) { onlyLetters(v); v->addWidget(new board::Rule(4)); }
     // ---- стиль
     auto *h = line(v, tx("look.style"));
     auto *pick = new ComboBox(tx("look.style"), {});

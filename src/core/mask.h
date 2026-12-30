@@ -106,7 +106,7 @@ struct Ride;                                               // едет за др
 class MaskDrag {
 public:
     MaskDrag(const Project &p, const Picked &picked, const Id &mask, const MaskHit &hit, double x, double y, std::int64_t time, bool record = false);
-    struct Where { double x = 0, y = 0; bool straight = false, magnet = true; };     // straight — Shift: одна ось, поворот по 15°
+    struct Where { double x = 0, y = 0; bool straight = false, magnet = true, even = false; };     // straight — Shift: одна ось, поворот по 15°; even — перспектива ровная
     const Project &to(const Where &w);
     const Project &now() const { return m_now; }
     std::optional<double> lineX() const { return m_lineX; }

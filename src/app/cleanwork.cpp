@@ -452,7 +452,7 @@ void MainWindow::pullClean(const QPointF &px, Qt::KeyboardModifiers k) {
         const core::Spot from = spotAt(m_mask->px);
         if (m_mask->hit.what != core::MaskHit::Pin) m_mask->drag = std::make_unique<core::MaskDrag>(p, m_timeline->picked(), m_mask->mask, m_mask->hit, from.x, from.y, m_player->place(), m_autokey);
     }
-    if (m_mask->drag) m_mask->now = m_mask->drag->to({q.x, q.y, bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier)});
+    if (m_mask->drag) m_mask->now = m_mask->drag->to({q.x, q.y, bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier), (k & Qt::ControlModifier) && (k & Qt::AltModifier) && (k & Qt::ShiftModifier)});
     else {
         const auto m = p.get<core::Mask>(m_mask->mask);
         const core::MaskLook l = core::lookOf(*m);

@@ -831,7 +831,14 @@ const Project &MaskDrag::to(const Where &w) {
         freeCorners(m_now, m_all[0].id);                   // только когда угол и правда сдвинут
         Corners c = b.at;
         const auto i = std::size_t(std::max(0, m_hit.corner));
-        c[i] = {c[i].x + dx, c[i].y + dy};
+        if (w.even && m_hit.what == H::Lean) {              // сосед идёт навстречу, как у надписи
+            const Spot by = turned({dx, dy}, -b.turn);
+            const bool wide = std::abs(by.x) >= std::abs(by.y);
+            const Spot go = turned(wide ? Spot{by.x, 0} : Spot{0, by.y}, b.turn);
+            const std::size_t k = wide ? i ^ 1 : 3 - i;
+            c[i] = {c[i].x + go.x, c[i].y + go.y};
+            c[k] = {c[k].x - go.x, c[k].y - go.y};
+        } else c[i] = {c[i].x + dx, c[i].y + dy};
         if (m_hit.what == H::Side) { const std::size_t k = (i + 1) % 4; c[k] = {c[k].x + dx, c[k].y + dy}; }
         corners(m_all[0].id, c);
     } else if (m_hit.what == H::Corner || m_hit.what == H::Side) {

@@ -72,7 +72,7 @@ protected:
     void relook(const char *title, const std::function<void(core::WordLook &)> &f, const QString &merge = {});
     core::CueStyle lineStyle(const core::Project &p, const core::Id &cue) const;          // вид реплики, поверх которого — буквы
     bool onLetters(core::Project &p, const std::function<void(core::Project &, const core::Id &, std::size_t, std::size_t)> &f) const;      // f — над выделенным, набранное уже в проекте
-    void whose(QBoxLayout *v);                                 // «Выберите надпись…»
+    void whose(QBoxLayout *v);                                 // шапка: текст надписи и чей вид меняется
     void settle();                                             // готовую панель — на страницу
     void pickFont(ComboBox *box);
     bool closed() const { return m_shut || (m_all && m_picked.empty() && m_level != core::Level::All); }      // выбранное заперто
