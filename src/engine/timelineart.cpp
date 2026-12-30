@@ -971,6 +971,8 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         const double x = dot(seconds), w = std::max(1., std::round((s.bright ? 2.5 : 1.5) * k));
         if (x > -3 && x < width) fill(x - (s.bright ? std::round(.5 * k) : 0), ruler, w, height - ruler, rgb);
     };
+    // Под мышью — такая же линия, но тоньше и бледнее; настоящий курсор поверх неё
+    if (s.mouse >= 0 && s.mouse * k < width) fill(std::round(s.mouse * k), ruler * .5, std::max(1., std::round(k)), height - ruler * .5, 0xff5a5a, .55f);
     line(s.clock && !s.line ? s.place(at) : s.cursor, s.bright && !(s.clock && s.line) ? 0xff8080 : 0xff5a5a);
     if (s.clock && s.line) line(s.place(at), 0xf2f2f2);
     if (s.cut >= 0) if (const double x = dot(s.cut); x > -2 && x < width) fill(x, ruler, std::max(1., std::round(k)), height - ruler, 0xffffff, .85f);

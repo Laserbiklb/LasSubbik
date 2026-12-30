@@ -313,6 +313,23 @@ void Engine::draw(View &v, const PreviewScene &s) {
         s.painter->paint(m_device.Get(), m_context.Get(), v.target.Get(), r, v.at);
         m_context->ClearState();
     }
+    if (s.corner > 0 && s.zoom.k >= 1 && seen.right - seen.left > 40 && seen.bottom - seen.top > 40) {      // углы — цветом поля
+        const D2D1_RECT_F box = D2D1::RectF(float(seen.left), float(seen.top), float(seen.right), float(seen.bottom));
+        const float round = float(s.corner * s.scale);
+        Com<ID2D1RectangleGeometry> square;
+        Com<ID2D1RoundedRectangleGeometry> soft;
+        Com<ID2D1GeometryGroup> corners;
+        check("RectangleGeometry", m_d2dFactory->CreateRectangleGeometry(box, &square));
+        check("RoundedRectangleGeometry", m_d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(box, round, round), &soft));
+        ID2D1Geometry *both[] = {square.Get(), soft.Get()};
+        check("GeometryGroup", m_d2dFactory->CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, both, 2, &corners));
+        m_d2d->SetTarget(v.bitmap.Get());
+        m_d2d->BeginDraw();
+        m_brush->SetColor(D2D1::ColorF(back[0], back[1], back[2]));
+        m_d2d->FillGeometry(corners.Get(), m_brush.Get());
+        check("EndDraw", m_d2d->EndDraw());
+        m_d2d->SetTarget(nullptr);
+    }
     if (s.zoom.k < 1) {                            // где кончается кадр: за чертой — то, чего в готовом видео нет
         m_d2d->SetTarget(v.bitmap.Get());
         m_d2d->BeginDraw();

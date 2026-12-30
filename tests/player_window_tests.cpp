@@ -876,11 +876,20 @@ static void montage(MainWindow &w, Settings &s) {
     const auto glide = [&](QPoint a, Qt::MouseButtons b, Qt::KeyboardModifiers m = {}) { QMouseEvent e(QEvent::MouseMove, QPointF(a), v->mapToGlobal(QPointF(a)), Qt::NoButton, b, m); QApplication::sendEvent(v, &e); };
     const auto scene = [&] { return std::get<engine::TimelineScene>(v->scene()); };
     p.go(second(1), false);
+    // Временный ползунок: идёт за мышью, красный стоит; у самого красного и вне таймлайна его нет
+    glide(at(4, v1), Qt::NoButton);
+    CHECK(std::abs(scene().mouse - at(4, v1).x()) < 1 && p.cursor() == second(1));
+    glide(at(1, v1), Qt::NoButton);
+    CHECK(scene().mouse < 0);
+    glide(at(3, v1), Qt::NoButton);
+    CHECK(scene().mouse > 0);
+    { QEvent gone(QEvent::Leave); QApplication::sendEvent(v, &gone); }
+    CHECK(scene().mouse < 0);
     // «Обрезка»: линия под мышью, щелчок режет вместе со звуком, курсор — на разрез
     key(w, 'C');
     CHECK(until([&] { return t.tool() == TimelinePanel::Tool::Cut; }, 3000));      // на медленной машине клавиша доходит не сразу
     glide(at(4.01, v1), Qt::NoButton);
-    CHECK(near_(scene().cut, 4));
+    CHECK(near_(scene().cut, 4) && scene().mouse < 0);          // у «Обрезки» над клипом своя линия
     saveWhole(w, "обрезка");
     QTest::mouseClick(v, Qt::LeftButton, {}, at(4, v1));
     CHECK(count() == 8 && near_(till(B), 4) && title() == "Разрез" && p.cursor() == second(4));

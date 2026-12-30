@@ -213,7 +213,7 @@ void SoundStrip::wheelEvent(QWheelEvent *e) {
 void SoundStrip::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const QColor back = m_picked ? QColor(0x1f, 0x33, 0x54) : QColor(kPanel);
+    const QColor back = m_picked ? QColor(kPicked) : QColor(kPanel);
     if (m_picked) round(p, rect(), 5, back);
     const int right = m_output ? width() - kSide : button(Solo).left() - 10;
     const QString value = text();
@@ -267,6 +267,7 @@ public:
         setFixedHeight(trouble.isEmpty() ? 28 : 34);
         setAttribute(Qt::WA_Hover);
         setAccessibleName(m_name);
+        m_switch->setEye();
         m_switch->setChecked(e.on);
         m_switch->setEnabled(!locked);
         m_gear = new Button(Button::Tool, {}, QStringLiteral("sliders"), this);
@@ -297,7 +298,7 @@ public:
 protected:
     int shift() const { return kPad + (m_hot ? 17 : 0); }
     void place() {
-        m_switch->setGeometry(shift(), (height() - 16) / 2, 26, 16);
+        m_switch->setGeometry(shift(), (height() - 20) / 2, 20, 20);
         m_gear->setGeometry(width() - kPad - 20, (height() - 24) / 2, 24, 24);
         m_cross->setGeometry(width() - kPad - 16 - 8 - 22, (height() - 26) / 2, 22, 26);
         m_cross->setVisible(m_hot && !m_retry);
@@ -317,9 +318,9 @@ protected:
             for (int i = 0; i < 6; ++i) p.drawEllipse(QPointF(kPad + 1 + i % 2 * 4, height() / 2. - 4 + i / 2 * 4), 1, 1);
         }
         if (m_held) innerLine(p, rect(), 4, 1.5, QColor(kAccent));
-        const double left = shift() + 26 + 8, wide = width() - left - kPad - (m_retry ? m_retry->width() + 8 : m_hot ? 16 + 8 + 22 + 4 : 16 + 8);
+        const double left = shift() + 20 + 8, wide = width() - left - kPad - (m_retry ? m_retry->width() + 8 : m_hot ? 16 + 8 + 22 + 4 : 16 + 8);
         if (m_locked) p.setOpacity(kDisabled);
-        if (m_trouble.isEmpty()) theme::text(p, QRectF(left, 0, wide, height()), Qt::AlignLeft | Qt::AlignVCenter, m_name, inter(), QColor(kText), true);
+        if (m_trouble.isEmpty()) theme::text(p, QRectF(left, 0, wide, height()), Qt::AlignLeft | Qt::AlignVCenter, m_name, inter(), QColor(m_switch->isChecked() ? kText : kGray), true);
         else {
             theme::text(p, QRectF(left, 1, wide, 16), Qt::AlignLeft | Qt::AlignVCenter, m_name, inter(), QColor(0xff, 0x8a, 0x80), true);
             theme::text(p, QRectF(left, 17, wide, 15), Qt::AlignLeft | Qt::AlignVCenter, m_trouble, inter(12), QColor(kGray), true);
@@ -808,10 +809,18 @@ QBoxLayout *SoundTab::sections(QBoxLayout *v) {
 }
 
 // Без «Профи» — только если эффект уже стоит
-void SoundTab::effects(QBoxLayout *v, const QString &key, const core::Id &owner) {
+void SoundTab::effects(QBoxLayout *v, const core::Id &owner) {
     const core::SoundChain chain = core::chainOf(m_project, owner);
-    QBoxLayout *in = section(v, key, tx("sound.fx"), [owner](const core::Project &p) { const auto k = p.get<core::Clip>(owner); const auto n = core::chainOf(p, owner).size() + (k && k->channels != core::Channels::Both); return n ? QString::number(n) : tx("sound.no"); });
-    if (!in) return;
+    v->addWidget(new board::Rule(0));
+    auto *top = new QHBoxLayout;
+    auto *name = new Label(tx("sound.fx"), 13, 600);
+    name->setFixedHeight(32);
+    top->addWidget(name, 1);
+    v->addLayout(top);
+    auto *in = new QVBoxLayout;                                // список на виду, без раздела
+    in->setContentsMargins(0, 0, 0, 8);
+    in->setSpacing(5);
+    v->addLayout(in);
     const auto c = m_project.get<core::Clip>(owner);
     const auto t = c ? m_project.get<core::Track>(c->track) : nullptr;
     const bool locked = t && t->locked;
@@ -843,9 +852,10 @@ void SoundTab::effects(QBoxLayout *v, const QString &key, const core::Id &owner)
         addWide(in, row, EffectRow::kPad);
     }
     if (c && c->channels != core::Channels::Both) oneEar(in, locked);
-    auto *add = new Button(Button::Link, tx("fx.add"), QStringLiteral("plus"));
-    add->setIconSize(15);
-    add->setPadding(0, 4);
+    auto *add = new Button(Button::Link, tx("adorn.add"), QStringLiteral("plus"));
+    add->setAccessibleName(tx("fx.add"));
+    add->setToolTip(tx("fx.add"));
+    add->setIconSize(14);
     add->setEnabled(!locked);
     connect(add, &QAbstractButton::clicked, this, [this, add, change, owner] {
         QList<MenuItem> l;
@@ -876,7 +886,7 @@ void SoundTab::effects(QBoxLayout *v, const QString &key, const core::Id &owner)
         const QPoint at = add->mapToGlobal(QPoint(0, 0));
         m->popupAt(at + QPoint(0, add->height()), at.y());
     });
-    in->addWidget(add, 0, Qt::AlignLeft);
+    top->addWidget(add);
 }
 
 // «Звук только в одном ухе»: запись слышна лишь слева или справа — взять эту половину в оба уха
@@ -938,7 +948,7 @@ void SoundTab::clipPage(QBoxLayout *v) {
     v->addWidget(new Rule(4));
     buttons(v, locked);
     v = sections(v);
-    if (one) effects(v, QStringLiteral("clipFx"), first->id);
+    if (one) effects(v, first->id);
     else {
         auto *l = new Label(tx("sound.one.fx"), 12.5, 400, kGray);
         l->setWrap(1.45);
@@ -995,7 +1005,7 @@ void SoundTab::trackPage(QBoxLayout *v) {
     }
     buttons(v, track->locked);
     v = sections(v);
-    effects(v, QStringLiteral("trackFx"), id);
+    effects(v, id);
 }
 
 void SoundTab::outputPage(QBoxLayout *v) {
@@ -1035,7 +1045,7 @@ void SoundTab::outputPage(QBoxLayout *v) {
     connect(b, &QAbstractButton::clicked, this, [this] { if (onMeasure) onMeasure(); });
     v->addWidget(b);
     v = sections(v);
-    effects(v, QStringLiteral("outputFx"), core::ProjectSettings::kId);
+    effects(v, core::ProjectSettings::kId);
 }
 
 void SoundTab::buildRight() {

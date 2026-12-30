@@ -413,6 +413,7 @@ void Player::updateScene() {
     s.frameH = size->height;
     s.zoom = m_zoom;
     s.scale = m_view->devicePixelRatioF();
+    s.corner = m_rounded ? 8 : 0;
     m_view->setScene(s);
 }
 

@@ -27,7 +27,7 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         if (dim()) p.setOpacity(kDisabled);
-        if (isChecked()) round(p, rect(), 5, QColor(0x1f, 0x33, 0x54));
+        if (isChecked()) round(p, rect(), 5, QColor(kPicked));
         else if (hot()) round(p, rect(), 5, QColor(0x33, 0x33, 0x33));
         drawIcon(p, m_icon, QRectF(10, 8, 16, 16), QColor(isChecked() ? kWhite : kGray));
         theme::text(p, QRectF(36, 0, width() - 40, height()), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(13, isChecked() ? 600 : 400), QColor(isChecked() ? kWhite : kText), true);

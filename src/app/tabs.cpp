@@ -118,7 +118,7 @@ QWidget *leftPage(Tab t) {
     case Tab::Subs: {
         auto *split = new QHBoxLayout;
         split->setSpacing(1);
-        auto *a = new Button(Button::Primary, tx("subs.auto"));
+        auto *a = new Button(Button::Primary, tx("subs.auto"), QStringLiteral("sub"));
         a->setCorners(true, false);
         a->setObjectName(QStringLiteral("auto"));
         auto *b = new Button(Button::Primary, {}, QStringLiteral("dn"));
@@ -158,7 +158,7 @@ QWidget *leftPage(Tab t) {
         break;
     }
     case Tab::Clean: {
-        auto *find = new Button(Button::Primary, tx("clean.burned"));
+        auto *find = new Button(Button::Primary, tx("clean.burned"), QStringLiteral("mask"));
         find->setObjectName(QStringLiteral("burned"));
         find->setToolTip(tx("clean.burned.tip"));
         h->addWidget(find);
@@ -293,6 +293,7 @@ void SidePanel::resizeEvent(QResizeEvent *) {
 
 // Полоса прокрутки стоит в правом поле: есть она или нет, настройки на том же месте
 void SidePanel::fitSides() {
+    if (auto *b = dynamic_cast<Button *>(findChild<QWidget *>(QStringLiteral("auto")))) b->setIconName(width() < 280 ? QString() : QStringLiteral("sub"));      // узко — одни слова
     const int side = width() < 280 ? 8 : 12;
     for (QScrollArea *s : m_pages) {
         const QScrollBar *b = s->verticalScrollBar();

@@ -60,7 +60,6 @@ protected:
     void letters(QBoxLayout *v);
     void spot(QBoxLayout *v);
     void shaped(QBoxLayout *v);                                // изгиб, углы и сетка
-    void motion(QBoxLayout *v);
     void blending(QBoxLayout *v);                              // «Смешать с видео»
     void details(QBoxLayout *v, const QString &key);           // подробности строки списка
     QString listed() const;                                    // что в списке и включено: от этого зависит состав панели

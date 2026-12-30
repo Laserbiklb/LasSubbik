@@ -253,13 +253,11 @@ void ProTab::place(QBoxLayout *v) {
     const auto fit = [this](const core::Project &p) -> std::optional<double> {
         return same(p, [&](const core::Clip &c) { const double k = shape ? shape(c.media) : 0; return double(int(core::fitOf(*p.settings(), core::placementAt(c, at()), k > 0 ? k : 1e-3))); });
     };
-    QBoxLayout *in = section(v, QStringLiteral("place"), tx("pro.place"), [this, fit](const core::Project &p) {
-        const auto f = fit(p);
-        if (f && *f != double(int(core::Fit::Own))) return tx(*f == double(int(core::Fit::Whole)) ? "pro.whole.s" : "pro.fill.s");
-        const auto size = same(p, [this](const core::Clip &c) { return std::round(core::placementAt(c, at()).size * 100); });
-        return size ? QString::number(*size) + QStringLiteral(" %") : QStringLiteral("—");
-    });
-    if (!in) return;
+    v->addWidget(new board::Rule(4));
+    auto *in = new QVBoxLayout;                                // место на виду, без раздела
+    in->setContentsMargins(0, 4, 0, 8);
+    in->setSpacing(5);
+    v->addLayout(in);
     auto *h = line(in, tx("pro.fit"));
     auto *box = new Segmented(tx("pro.fit"), {tx("pro.whole"), tx("pro.fill")});
     h->addWidget(box, 1);
@@ -467,7 +465,8 @@ public:
         setFixedHeight(30);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         m_switch->setChecked(on);
-        m_switch->setGeometry(0, 7, 26, 16);
+        m_switch->setEye();
+        m_switch->setGeometry(0, 5, 20, 20);
         if (!open) return;
         m_more = new Button(Button::Tool, {}, QStringLiteral("more"), this);
         m_more->setAccessibleName(tx("vfx.menu"));
@@ -486,7 +485,7 @@ protected:
         if (dim()) p.setOpacity(theme::kDisabled);
         p.setRenderHint(QPainter::Antialiasing);
         if (m_by) { round(p, rect(), 5, QColor(0x3a, 0x3a, 0x3a)); innerLine(p, rect(), 4, 1.5, QColor(kAccent)); }
-        theme::text(p, QRectF(34, 0, width() - 34 - 50, height()), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(13, m_open ? 600 : 400), QColor(hot() ? kWhite : kText), true);
+        theme::text(p, QRectF(28, 0, width() - 28 - 50, height()), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(13, m_open ? 600 : 400), QColor(hot() ? kWhite : kText), true);
         p.translate(width() - 6.5, 15);
         if (m_open) p.rotate(180);
         drawIcon(p, QStringLiteral("dn"), QRectF(-6.5, -6.5, 13, 13), QColor(kGray));

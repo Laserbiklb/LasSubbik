@@ -33,7 +33,7 @@ void CompTabs::paintEvent(QPaintEvent *) {
     for (int i = 0; i < int(m_tabs.size()); ++i) {
         const QRect r = place(i);
         const bool on = m_tabs[std::size_t(i)].id == m_now, hot = i == m_hot;
-        if (on) { p.fillRect(r, QColor(kPanel)); p.fillRect(r.x(), 0, r.width(), 2, QColor(kAccent)); }
+        if (on) { p.fillRect(r, QColor(kPanel)); p.fillRect(r.x(), 0, r.width(), 2, QColor(kTrackGray)); }
         const QColor c(on || hot ? kText : kGray);
         if (i) drawIcon(p, QStringLiteral("lay"), QRectF(r.x() + 12, 7, 14, 14), c);
         theme::text(p, i ? QRectF(r.x() + 33, 0, r.width() - 33 - 33, kHeight) : QRectF(r), i ? Qt::AlignLeft | Qt::AlignVCenter : Qt::AlignCenter, m_tabs[std::size_t(i)].name, inter(13, on ? 600 : 400), c, true);

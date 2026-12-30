@@ -465,7 +465,7 @@ void WordList::paintEvent(QPaintEvent *) {
     for (int i = qMax(0, (v - kPad) / kRow); i < m_words.size(); ++i) {
         const QRectF r(0, kPad + i * kRow - v, all.width(), kRow);
         if (r.top() > all.bottom()) break;
-        if (m_picked.contains(m_words[i])) p.fillRect(r, QColor(0x1f, 0x33, 0x54));
+        if (m_picked.contains(m_words[i])) p.fillRect(r, QColor(kPicked));
         else if (i == m_hot) p.fillRect(r, QColor(0x38, 0x38, 0x38));
         theme::text(p, r.adjusted(14, 0, -14, 0), Qt::AlignLeft | Qt::AlignVCenter, m_words[i], inter(), QColor(kText), true);
     }

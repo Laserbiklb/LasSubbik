@@ -234,7 +234,7 @@ void CueList::paintEvent(QPaintEvent *) {
         const Row &r = m_rows[std::size_t(i)];
         if (m_editor && m_editor->id() == r.cue->id) continue;
         const bool on = m_picked.contains(r.cue->id), now = r.cue->id == m_current;
-        if (on) round(p, b, 5, now || m_picked.size() == 1 ? QColor(0x1f, 0x33, 0x54) : QColor(0x21, 0x2b, 0x3c));
+        if (on) round(p, b, 5, now || m_picked.size() == 1 ? QColor(kPicked) : QColor(kPickedMany));
         else if (i == m_hover) round(p, b, 5, QColor(0x2a, 0x2a, 0x2a));
         if (glow > 0 && m_fresh.contains(r.cue->id)) { QColor c(120, 170, 255); c.setAlphaF(float(glow)); round(p, b, 5, c); }
         round(p, QRectF(kSide, b.top() + kPad, kBar, b.height() - 2 * kPad), 1.5, r.tint < 0 ? QColor(0x8e, 0xa6, 0xc4) : people::edge(r.tint));

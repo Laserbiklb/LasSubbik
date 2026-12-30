@@ -165,6 +165,7 @@ RenderWindow::RenderWindow(QWidget *owner, RenderAsk ask) : Dialog(owner, tx("to
     m_extra->setElide(true);
     m_cancel = plain(tx("cancel"), this);
     m_start = new Button(Button::Primary, tx("render.start"), {}, this);
+    m_start->setBright();
     m_start->setFontSize(13, 600);
 
     drop(m_preset, [this] { return presetItems(); });

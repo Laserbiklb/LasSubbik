@@ -20,6 +20,7 @@
 #include <QPainter>
 #include <QElapsedTimer>
 #include "sheets.h"
+#include "timeline.h"
 #include "procue.h"
 #include "propicture.h"
 #include "soundtab.h"
@@ -1005,11 +1006,9 @@ static void picturePanel(const QDir &d) {
     gem("Угол света")->click(); settle();
     CHECK(said == "Поставьте курсор времени на выбранную картинку.");
     time = kFlicks; a.timeMoved(); settle();
-    only("motion");
-    CHECK(!a.control<NumberField>("Длительность")->isEnabled());
+    CHECK(a.control<ComboBox>("Анимация") && a.control<ComboBox>("Анимация")->shown() == "Нет");      // строкой, без раздела; длительность — в её окошке
     { Project q = p; restyleLook(q, {c.id}, {time}, [](CueStyle &x) { x.in = int(Enter::Up); }); p = q; again(); settle(); }
-    type("Длительность", .6);
-    CHECK(std::abs(look().inMs - 600) < 1e-6);
+    CHECK(a.control<ComboBox>("Анимация")->shown() != "Нет");
     shot("ProPic-анимация", 431);
     CHECK(a.binding() && !a.binding()->mask()->isEnabled());  // строка на виду; масок нет — серая
     {
@@ -1236,6 +1235,45 @@ static void decorPanel(const QDir &d) {
     g->button(2)->click();
     CHECK(!got.isNull() && !g->isVisible());
     delete g;
+
+    // Панель инструментов: «Точка» и «Авто» словами, в узкой — значками; ничего не налезает
+    {
+        Commands cmds;
+        for (const char *id : {"cursor", "cut.tool", "magnet", "key.add", "autokey", "pencil", "marker", "frame.prev", "frame.next", "full", "play"}) cmds.add(id, id, {}, [] {});
+        QWidget top;
+        top.setAttribute(Qt::WA_DontShowOnScreen);
+        ToolStrip tools(cmds, &top);
+        QList<Button *> tabs;
+        const std::pair<const char *, const char *> titles[] = {{"Субтитры", "sub"}, {"Чистка кадра", "mask"}, {"Видео и картинки", "frm"}, {"Звук", "sound"}};
+        int x = 300;
+        for (const auto &[name, icon] : titles) {
+            auto *b = new Button(Button::Tab, QString::fromUtf8(name), icon, &top);
+            b->setChecked(tabs.isEmpty());
+            b->setCorners(tabs.isEmpty(), tabs.size() == 3);
+            b->setGeometry(x, 0, b->sizeHint().width(), 40);
+            x += b->width();
+            tabs << b;
+        }
+        for (const int wide : {1366, 1120, 1000, 900}) {
+            top.resize(wide, 90);
+            tools.setGeometry(0, 42, wide, 48);
+            top.show();
+            settle(); top.grab(); settle();
+            CHECK(top.grab().save(d.filePath(QStringLiteral("Полоса-%1.png").arg(wide))));
+            int words = 0;
+            const auto all = tools.findChildren<QWidget *>(Qt::FindDirectChildrenOnly);
+            for (QWidget *one : all) {
+                if (auto *b = dynamic_cast<Button *>(one)) words += b->text() == "Точка" || b->text() == "Авто";
+                for (QWidget *b : all) if (dynamic_cast<Button *>(one) && dynamic_cast<Button *>(b) && one != b && one->isVisibleTo(&tools) && b->isVisibleTo(&tools)) CHECK(!one->geometry().intersects(b->geometry()));
+            }
+            CHECK(words == (wide >= 1120 ? 2 : 0));
+            // Длина ролика справа от пуска ни на что не налезает
+            for (QWidget *one : all) if (dynamic_cast<Label *>(one) && one->isVisibleTo(&tools) && one->x() > wide / 3) {
+                const QRect said(one->x(), one->y(), 66, one->height());
+                for (QWidget *b : all) if (dynamic_cast<Slider *>(b) && b->isVisibleTo(&tools)) CHECK(!said.intersects(b->geometry()));
+            }
+        }
+    }
 
     // Полоска карандаша
     QWidget strip;

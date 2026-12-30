@@ -290,7 +290,7 @@ void JoinWindow::paintEvent(QPaintEvent *e) {
     theme::text(p, QRectF(x, kMargin + kJoinFoot, 90, 28), Qt::AlignLeft | Qt::AlignVCenter, tx("fx.side"), inter(), QColor(kGray));
     for (int i = 0; i < 4; ++i) {
         const QRect r = cell(kSides + i);
-        round(p, r, 4, can && i == m_side ? QColor(kBlue) : can && m_hot == kSides + i ? QColor(0x4b, 0x4b, 0x4b) : QColor(0x3a, 0x3a, 0x3a));
+        round(p, r, 4, can && i == m_side ? QColor(kCalm) : can && m_hot == kSides + i ? QColor(0x4b, 0x4b, 0x4b) : QColor(0x3a, 0x3a, 0x3a));
         p.save();
         p.translate(QRectF(r).center());
         p.rotate(i == 0 ? 0 : i == 1 ? 180 : i == 2 ? 90 : -90);

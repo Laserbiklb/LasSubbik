@@ -35,7 +35,10 @@ inline constexpr QRgb kWindow = 0xff1b1b1b, kTop = 0xff151515, kPanel = 0xff2323
 inline constexpr QRgb kText = 0xffececec, kGray = 0xffa6a6a6, kMenuText = 0xffc9c9c9, kWhite = 0xffffffff;
 inline constexpr QRgb kButton = 0xff2d2d2d, kButtonHover = 0xff383838, kButtonDown = 0xff242424, kToolOn = 0xff3d3d3d;
 inline constexpr QRgb kBlue = 0xff2b6fe8, kBlueHover = 0xff3d7ef0, kBlueDown = 0xff235bc2, kAccent = 0xff4d94ff;
-inline constexpr QRgb kLink = 0xffa9c8ff, kLinkHover = 0xffcfe0ff, kLinkDown = 0xff86aef0;
+inline constexpr QRgb kLink = 0xffc9c9c9, kLinkHover = 0xffffffff, kLinkDown = 0xffa0a0a0;
+// Ярко-синяя только кнопка «Рендер»; главная кнопка вкладки и окна — приглушённая
+inline constexpr QRgb kCalm = 0xff22375c, kCalmHover = 0xff2b4674, kCalmDown = 0xff1c2e4d, kCalmText = 0xffcfe0ff;
+inline constexpr QRgb kPicked = 0xff2b3445, kPickedMany = 0xff272c36, kMark = 0xffcfcfcf, kPlate = 0xff1e1e1e;
 inline constexpr QRgb kTrack = 0xff484848, kTrackGray = 0xff8f8f8f, kKnob = 0xfff2f2f2, kOff = 0xff555555;
 inline constexpr QRgb kError = 0xfff2555a, kSegment = 0xff434343, kPopupLine = 0xff474747, kPopupEdge = 0xff4a4a4a;
 inline constexpr qreal kDisabled = .4;

@@ -51,7 +51,7 @@ void HistoryWindow::paintEvent(QPaintEvent *e) {
         const QRectF b = rowRect(r);
         if (b.top() >= l.bottom()) break;
         const bool now = r == m_pos, undone = r > m_pos;
-        if (now) round(p, b, 5, QColor(0x1f, 0x33, 0x54));
+        if (now) round(p, b, 5, QColor(kPicked));
         else if (r == m_hot) round(p, b, 5, QColor(0x33, 0x33, 0x33));
         const QString name = r ? QString::fromStdString(m_steps[size_t(r - 1)]->title) : tx("history.start");
         const QString time = r ? QDateTime::fromMSecsSinceEpoch(m_steps[size_t(r - 1)]->time).toString(QStringLiteral("HH:mm")) : QString();

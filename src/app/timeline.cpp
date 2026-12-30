@@ -31,7 +31,7 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
     auto *cutter = tool("cut", tx("tool.cut"), "cut.tool");
     cutter->setCheckable(true);
     auto *magnet = tool("mag", tx("tool.magnet"), "magnet");
-    magnet->setColor(QColor(kAccent));
+    magnet->setFill(QColor(kToolOn));
     // Движение по точкам: поставить точку и ставить их самому при каждой правке
     auto *point = tool("key", tx("points.here"), "key.add");
     point->setToolTip(tx("points.here.tip"));
@@ -92,7 +92,7 @@ void ToolStrip::setKeys(bool on) {
 }
 
 void ToolStrip::setVolume(int percent) { m_volume->setValue(percent); }
-void ToolStrip::setMagnet(bool on) { m_tools[3]->setColor(QColor(on ? kAccent : kText)); m_tools[3]->update(); }
+void ToolStrip::setMagnet(bool on) { m_tools[3]->setFill(on ? QColor(kToolOn) : QColor()); m_tools[3]->setColor(QColor(on ? kWhite : kText)); m_tools[3]->update(); }
 
 void ToolStrip::setFrames(bool on) { m_frames = on; refreshTime(); }
 
@@ -252,8 +252,16 @@ void ToolStrip::arrange() {
     }
     m_time->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_speed->show();
+    // Точка движения и «Авто» подписаны словами; места мало — одни значки
+    const bool words = w >= 1120;
+    m_tools[5]->setKind(words ? Button::Normal : Button::Tool);
+    m_tools[5]->setText(words ? tx("tool.point.word") : QString());
+    m_keys->setText(words ? tx("tool.auto.word") : QString());
+    m_keys->setIconName(words ? QString() : QStringLiteral("krec"));
+    m_line2X = -1;
     int x = 10;
     for (int i = 0; i < 7; ++i) {
+        if (i == 5) { m_line2X = x + 6; x += 13; }             // движение по точкам — своя группа
         if (i == 3) {                              // курсор, обрезка, карандаш и микрофон, потом черта
             const int mic = qMax(30, m_mic->sizeHint().width());
             put(m_mic, x, mic, 28);
@@ -261,8 +269,9 @@ void ToolStrip::arrange() {
             m_lineX = x + 6;
             x += 13;
         }
-        put(m_tools[i], x, 30, 28);
-        if (!m_tools[i]->isHidden()) x += 30;
+        const int wide = i < 5 || !words ? 30 : 20 + int(std::ceil(textWidth(m_tools[i]->text(), inter()))) + (i == 5 ? 22 : 0);
+        put(m_tools[i], x, wide, 28);
+        if (!m_tools[i]->isHidden()) x += wide + (i == 5 && words ? 4 : 0);
     }
     const int left = x;
     // Справа: масштаб, скорость, громкость, полный экран
@@ -310,7 +319,7 @@ void ToolStrip::paintEvent(QPaintEvent *) {
     p.fillRect(rect(), QColor(kPanel));
     p.fillRect(0, 0, width(), 1, QColor(kTop));
     p.fillRect(0, height() - 1, width(), 1, QColor(kTop));
-    if (!m_pencil) p.fillRect(m_lineX, height() / 2 - 9, 1, 18, QColor(0x3c, 0x3c, 0x3c));
+    if (!m_pencil) for (const int x : {m_lineX, m_line2X}) if (x >= 0) p.fillRect(x, height() / 2 - 9, 1, 18, QColor(0x3c, 0x3c, 0x3c));
     if (m_spkX >= 0) {
         drawIcon(p, m_volume->value() > 0 ? QStringLiteral("spk") : QStringLiteral("spkx"), QRectF(m_spkX, height() / 2 - 8, 16, 16), m_volume->value() > 0 ? QColor(kGray) : QColor(0xff, 0x8a, 0x80));
     }

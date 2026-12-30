@@ -74,7 +74,7 @@ void SpellRows::paintEvent(QPaintEvent *) {
         const QRect b(0, kPad + i * kRow - verticalScrollBar()->value(), w, kRow);
         if (b.top() >= viewport()->height()) break;
         const SpellRow &r = (*m_rows)[std::size_t(i)];
-        if (i == m_current) p.fillRect(b, QColor(0x1f, 0x33, 0x54)); else if (i == m_hover) p.fillRect(b, QColor(0x3a, 0x3a, 0x3a));
+        if (i == m_current) p.fillRect(b, QColor(kPicked)); else if (i == m_hover) p.fillRect(b, QColor(0x3a, 0x3a, 0x3a));
         const QColor gray = i == m_current ? QColor(0xb3, 0xc6, 0xe8) : QColor(kGray);
         const QString n = QString::number(r.number), kind = TextCheck::kindName(r.slip);
         const int wide = std::max(22, int(std::ceil(textWidth(n, inter()))));

@@ -568,6 +568,7 @@ void TimelinePanel::push() {
     s.lanes = m_live.rows && m_live.lanes.size() == m_live.rows->rows.size() ? m_live.lanes : m_lanes;
     s.scroll = m_scroll;
     s.hover = m_hover;
+    s.mouse = m_mouseLine;
     s.lost = m_lost;
     s.lostText = tx("clip.lost").toStdString();
     s.led = m_led;
@@ -796,8 +797,20 @@ void TimelinePanel::peek(const QPointF &p) {
     m_player->peek(on ? std::optional(flicks(p.x())) : std::nullopt);
 }
 
+// Временный ползунок: показывает место под мышью, а щелчок ставит туда красный. У «Обрезки» над клипом своя линия
+void TimelinePanel::followMouse(double x) {
+    if (x == m_mouseLine) return;
+    m_mouseLine = x;
+    push();
+}
+
 void TimelinePanel::hover(const QPointF &p) {
     peek(p);
+    {
+        const bool in = m_player && end() > 0 && p.x() >= 0 && p.x() <= viewWidth() && p.y() >= 0 && !nearLine(p);
+        const bool knife = m_tool == Tool::Cut && hitAt(p).bar;
+        followMouse(in && !knife ? p.x() : -1);
+    }
     if (m_tool == Tool::Cut) {
         const Hit h = hitAt(p);
         const bool on = h.bar && !m_rows->rows[std::size_t(h.row)]->track->locked;
@@ -884,6 +897,7 @@ QRect TimelinePanel::barRect(const core::Id &id) const {
 
 void TimelinePanel::press(QMouseEvent *e) {
     if (std::exchange(m_peeking, false) && m_player) m_player->peek({});
+    followMouse(-1);
     if (onPress) onPress();
     if (QWidget *f = QApplication::focusWidget()) f->clearFocus();
     if (e->button() == Qt::RightButton && m_grab == Grab::None && m_player) return contextMenu(e->position(), e->globalPosition().toPoint());

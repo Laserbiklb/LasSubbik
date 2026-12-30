@@ -120,7 +120,7 @@ Button::Button(Kind kind, const QString &text, const QString &icon, QWidget *par
     case Primary: m_weight = 600; break;
     case Link: m_padL = m_padR = 0; break;
     case Menu: m_padL = m_padR = 8; setFocusPolicy(Qt::NoFocus); break;
-    case Tab: m_padL = m_padR = 14; setCheckable(true); break;
+    case Tab: m_padL = m_padR = 14; m_gap = 7; setCheckable(true); break;
     case Window: case Close: setFocusPolicy(Qt::NoFocus); break;
     case Play: m_iconSize = 15; break;
     default: break;
@@ -155,7 +155,10 @@ void Button::paintEvent(QPaintEvent *) {
     QColor bg = Qt::transparent, fg(kText);
     int weight = m_weight;
     switch (m_kind) {
-    case Primary: bg = d ? kBlueDown : h ? kBlueHover : kBlue; fg = QColor(kWhite); break;
+    case Primary:
+        if (m_bright) { bg = d ? kBlueDown : h ? kBlueHover : kBlue; fg = QColor(kWhite); }
+        else { bg = d ? kCalmDown : h ? kCalmHover : kCalm; fg = QColor(kCalmText); }
+        break;
     case Normal: bg = d ? kButtonDown : h ? kButtonHover : kButton; break;
     case Tool: if (d || isChecked()) { bg = kToolOn; fg = QColor(kWhite); } else if (h) bg = kButtonHover; break;
     case Link: fg = d ? kLinkDown : h ? kLinkHover : kLink; break;
@@ -175,16 +178,22 @@ void Button::paintEvent(QPaintEvent *) {
         else {
             p.save();
             p.setClipRect(r);
-            round(p, r.adjusted(m_left ? 0 : -8, 0, m_right ? 0 : 8, 0), m_radius, m_part < 0 ? bg : QColor(0x2b, 0x42, 0x6d));  // у половинок кнопки скруглена одна сторона
-            if (m_part > 0) { p.setClipRect(QRectF(0, 0, r.width() * m_part, r.height())); round(p, r, m_radius, bg); }
+            round(p, r.adjusted(m_left ? 0 : -8, 0, m_right ? 0 : 8, 0), m_radius, m_part < 0 ? bg : QColor(kCalm));  // у половинок кнопки скруглена одна сторона
+            if (m_part > 0) { p.setClipRect(QRectF(0, 0, r.width() * m_part, r.height())); round(p, r, m_radius, m_bright ? bg : QColor(0x3a, 0x5c, 0x96)); }
             p.restore();
         }
+    }
+    if (m_kind == Tab) {                                       // вкладки лежат на общей подложке
+        p.save();
+        p.setClipRect(r);
+        round(p, QRectF(0, 4, width(), 32).adjusted(m_left ? 0 : -12, 0, m_right ? 0 : 12, 0), 9, QColor(kPlate));
+        p.restore();
+        if (isChecked() || h || d) round(p, QRectF(3, 7, width() - 6, 26), 7, QColor(isChecked() ? 0xff333333 : 0xff282828));
     }
     if (m_popup) innerLine(p, r, m_radius, 2, QColor(kAccent));
     QFont f = inter(m_px, weight);
     f.setItalic(font().italic());                              // «К» — курсив
     const qreal tw = text().isEmpty() ? 0 : textWidth(text(), f);
-    if (m_kind == Tab && isChecked()) p.fillRect(QRectF(0, height() - 2, width(), 2), QColor(kAccent));
     if (tw == 0) iconCentered(p, m_icon, r, m_iconSize, fg);
     else {
         // Содержимое по центру, а у ссылки — слева
@@ -218,9 +227,13 @@ void Switch::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     if (dim()) p.setOpacity(kDisabled);
+    if (m_eye) {
+        iconCentered(p, isChecked() ? QStringLiteral("eye") : QStringLiteral("eyex"), rect(), 16, QColor(hot() ? kWhite : isChecked() ? kMark : 0xff7a7a7a));
+        return ringLater(this, ring(), rect(), 4);
+    }
     const qreal y = (height() - 14) / 2.;
-    round(p, {0, y, 26, 14}, 7, lit(QColor(isChecked() ? kBlue : kOff), hot(), down(), isChecked() ? 1.15 : 1.25));
-    round(p, {isChecked() ? 14. : 2., y + 2, 10, 10}, 5, lit(QColor(kWhite), false, down(), 1));
+    round(p, {0, y, 26, 14}, 7, lit(QColor(isChecked() ? kMark : kOff), hot(), down(), isChecked() ? 1.15 : 1.25));
+    round(p, {isChecked() ? 14. : 2., y + 2, 10, 10}, 5, lit(QColor(isChecked() ? kPlate : kWhite), false, down(), 1));
     ringLater(this, ring(), rect(), 9);
 }
 
@@ -239,8 +252,8 @@ void CheckBox::paintEvent(QPaintEvent *) {
     const bool h = hot(), d = down();
     const QRectF box(0, (height() - 14) / 2., 14, 14);
     if (isChecked()) {
-        round(p, box, 3, lit(QColor(kBlue), h, d, 1.15));
-        p.setPen(QPen(QColor(kWhite), 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        round(p, box, 3, lit(QColor(kMark), h, d, 1.15));
+        p.setPen(QPen(QColor(kPlate), 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
         const QPointF o = box.topLeft();
         p.drawPolyline(QPolygonF{o + QPointF(3.6, 7.2), o + QPointF(6.1, 9.7), o + QPointF(10.6, 4.7)});
@@ -438,10 +451,10 @@ void Slider::paintEvent(QPaintEvent *) {
     if (off) p.setOpacity(kDisabled);
     const qreal y = std::floor((height() - 3) / 2.), k = maximum() > minimum() ? qreal(sliderPosition() - minimum()) / (maximum() - minimum()) : 0;
     round(p, {0, y, qreal(width()), 3}, 1.5, QColor(kTrack));
-    if (k > 0) round(p, {0, y, width() * k, 3}, 1.5, QColor(off || m_gray ? kTrackGray : kAccent));
+    if (k > 0) round(p, {0, y, width() * k, 3}, 1.5, QColor(kTrackGray));
     const qreal size = h ? 13 : 11, c = qBound(size / 2, width() * k, width() - size / 2);
     const QRectF knob(c - size / 2, y + 1.5 - size / 2, size, size);
-    if (d) round(p, knob.adjusted(-5, -5, 5, 5), size / 2 + 5, QColor(77, 148, 255, 77));
+    if (d) round(p, knob.adjusted(-5, -5, 5, 5), size / 2 + 5, QColor(255, 255, 255, 50));
     round(p, knob, size / 2, h ? QColor(kWhite) : QColor(kKnob));
     if (key) focusRing(p, knob, size / 2);
 }
@@ -610,7 +623,7 @@ void ListRow::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     if (dim()) p.setOpacity(kDisabled);
-    if (down() || isChecked() || ring()) round(p, rect(), 5, QColor(0x1f, 0x33, 0x54));
+    if (down() || isChecked() || ring()) round(p, rect(), 5, QColor(kPicked));
     else if (hot()) round(p, rect(), 5, QColor(0x2c, 0x2c, 0x2c));
     if (ring()) innerLine(p, rect(), 5, 1.5, QColor(kAccent));
     theme::text(p, QRectF(rect()).adjusted(10, 0, -10, 0), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(), QColor(kText), true);

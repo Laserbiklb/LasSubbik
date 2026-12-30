@@ -40,7 +40,7 @@ protected:
         p.setRenderHint(QPainter::Antialiasing);
         for (const QPointF &d : dots) round(p, QRectF(d, QSizeF(5, 5)), 2.5, QColor(0x8b, 0x8b, 0x8b));
         for (const auto &[r, t] : chips) {
-            round(p, r, 4, QColor(0x1f, 0x33, 0x54));
+            round(p, r, 4, QColor(kPicked));
             theme::text(p, r, Qt::AlignCenter, t, inter(12), QColor(kLink));
         }
     }

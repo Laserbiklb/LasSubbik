@@ -71,7 +71,7 @@ void KeyCell::paintEvent(QPaintEvent *) {
     p.setRenderHint(QPainter::Antialiasing);
     const QRectF r = rect();
     if (m_listening) {
-        round(p, r, 5, QColor(0x1f, 0x33, 0x54));
+        round(p, r, 5, QColor(kPicked));
         innerLine(p, r, 5, 1.5, QColor(kAccent));
         theme::text(p, r, Qt::AlignCenter, tx("keys.press"), inter(12.5), QColor(kText));
         return;

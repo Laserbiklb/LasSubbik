@@ -172,7 +172,7 @@ void PersonWindow::paintEvent(QPaintEvent *e) {
         if (b.top() >= l.bottom()) break;
         const core::Person &x = *m_people[std::size_t(r)];
         const bool on = x.id == m_current;
-        if (on) round(p, b, 6, QColor(0x1f, 0x33, 0x54)); else if (r == m_hot) round(p, b, 6, QColor(0x33, 0x33, 0x33));
+        if (on) round(p, b, 6, QColor(kPicked)); else if (r == m_hot) round(p, b, 6, QColor(0x33, 0x33, 0x33));
         round(p, colorRect(r), 5, QColor::fromRgb(QRgb(x.color) | 0xff000000u));
         const QString n = counted(m_counts[std::size_t(r)]);
         const double w = textWidth(n, inter(12.5));

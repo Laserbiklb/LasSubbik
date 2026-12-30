@@ -35,10 +35,10 @@ void WayCard::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     if (dim()) p.setOpacity(kDisabled);
-    round(p, rect(), 8, isChecked() ? QColor(0x1f, 0x33, 0x54) : hot() ? QColor(0x39, 0x39, 0x39) : QColor(0x32, 0x32, 0x32));
+    round(p, rect(), 8, isChecked() ? QColor(kPicked) : hot() ? QColor(0x39, 0x39, 0x39) : QColor(0x32, 0x32, 0x32));
     if (ring()) innerLine(p, rect(), 8, 1.5, QColor(kAccent));
     const QRectF dot(13, 12, 16, 16);
-    if (isChecked()) { round(p, dot, 8, QColor(kAccent)); round(p, dot.adjusted(5, 5, -5, -5), 3, QColor(kWhite)); }
+    if (isChecked()) { round(p, dot, 8, QColor(kMark)); round(p, dot.adjusted(5, 5, -5, -5), 3, QColor(kPlate)); }
     else innerLine(p, dot, 8, 1.5, QColor(0x80, 0x80, 0x80));
 }
 

@@ -171,10 +171,10 @@ void Menu::paintEvent(QPaintEvent *e) {
         const QRectF r = itemRect(i);
         if (m.line) { p.fillRect(QRectF(r.x(), r.y() + 5, r.width(), 1), QColor(kPopupLine)); continue; }
         const bool on = i == m_current && m.enabled;
-        if (on) round(p, r, 4, QColor(kBlue));
+        if (on) round(p, r, 4, QColor(0x48, 0x48, 0x48));
         QRectF t = r.adjusted(12, 0, -12, 0);
         const QColor fg = on ? QColor(kWhite) : m.enabled ? QColor(kText) : QColor(0x75, 0x75, 0x75);
-        const QColor gray = on ? QColor(0xdb, 0xe6, 0xff) : m.enabled ? QColor(kGray) : QColor(0x68, 0x68, 0x68);
+        const QColor gray = on ? QColor(0xd6, 0xd6, 0xd6) : m.enabled ? QColor(kGray) : QColor(0x68, 0x68, 0x68);
         // Галочка слева, где для неё оставлено место
         auto check = [&](qreal x) {
             p.setPen(QPen(fg, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));

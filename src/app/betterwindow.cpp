@@ -42,7 +42,7 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         if (!isEnabled()) p.setOpacity(kDisabled);
-        round(p, rect(), 6, m_on ? QColor(0x1f, 0x33, 0x54) : QColor(down() ? kButtonDown : hot() ? kButtonHover : 0xff3a3a3a));
+        round(p, rect(), 6, m_on ? QColor(kPicked) : QColor(down() ? kButtonDown : hot() ? kButtonHover : 0xff3a3a3a));
         if (m_on || ring()) innerLine(p, rect(), 6, 1.5, QColor(kAccent));
         const auto line = [&](const QString &s, qreal px, int weight, const QColor &c, int y) {
             while (px > 9 && textWidth(s, inter(px, weight)) > width() - 6) px -= .25;
@@ -334,7 +334,7 @@ void BetterWindow::fill() {
     const bool other = int(u.style) > 2 || !u.own.empty();
     for (int i = 0; i < 3; ++i) { m_styles[std::size_t(i)]->set(styleWords(core::Style(i)), tx(kStyleHints[i])); m_styles[std::size_t(i)]->setOn(!other && int(u.style) == i); m_styles[std::size_t(i)]->setVisible(done); }
     m_other = done && other;                                   // выбранное из «…»: подсвечена сама кнопка, имя — справа от заголовка
-    m_dots->setFill(other ? QColor(0x1f, 0x33, 0x54) : QColor(0x3a, 0x3a, 0x3a));
+    m_dots->setFill(other ? QColor(kPicked) : QColor(0x3a, 0x3a, 0x3a));
     for (QWidget *w : {static_cast<QWidget *>(m_dots), static_cast<QWidget *>(m_doTitle), static_cast<QWidget *>(m_advice), static_cast<QWidget *>(m_which), static_cast<QWidget *>(m_how), static_cast<QWidget *>(m_play)}) w->setVisible(done);
     m_advice->setText(other ? tx("better.chosen").arg(u.own.empty() ? styleWords(u.style) : QString::fromStdString(u.own)) : many() && m_now >= 0 ? QString() : tx("better.advice").arg(styleWords(m_adviceStyle)));
     if (!m_strength->isSliderDown()) { const QSignalBlocker quiet(m_strength); m_strength->setValue(u.strength); }
@@ -536,7 +536,7 @@ void BetterWindow::paintEvent(QPaintEvent *e) {
     const auto row = [&](int i, const QString &name, const QString &under, const QString &right, bool menu) {
         const QRect r = voiceRect(i);
         const bool on = i == m_now;
-        if (on) round(p, r, 5, QColor(0x1f, 0x33, 0x54));
+        if (on) round(p, r, 5, QColor(kPicked));
         const QColor soft = on ? QColor(0xb3, 0xc6, 0xe8) : QColor(kGray);
         const int w = int(textWidth(right, inter(12))) + (menu ? 17 : 0);
         theme::text(p, QRectF(r.left() + 8, r.top() + 6, r.width() - 24 - w, 18), Qt::AlignLeft | Qt::AlignVCenter, name, inter(), QColor(kText), true);

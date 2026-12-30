@@ -81,6 +81,7 @@ protected:
     std::vector<core::Id> along() const { return m_level == core::Level::Cue ? m_along : std::vector<core::Id>(); }      // картинки, выбранные вместе с надписями: вид персонажа и общий их не касаются
     virtual std::vector<core::Id> pictures() const { return {}; }              // правится вид картинок, а не реплик
     core::KeyPlace place() const { return where ? where() : core::KeyPlace{}; }
+    void motionLine(QBoxLayout *v);
     void openAnims(ComboBox *box, core::AnimPart part = core::AnimPart::In);
     void set(const char *title, const core::Restyle &f, const QString &merge = {});
     void color(QHBoxLayout *h, const char *name, const char *title, std::function<std::string &(core::CueStyle &)> at);

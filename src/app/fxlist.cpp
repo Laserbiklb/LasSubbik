@@ -307,6 +307,7 @@ void ProCue::adorn(QBoxLayout *v) {
             }
         } else if (all.size() > 1) h->addSpacing(18);
         auto *s = new Switch(name);
+        s->setEye();
         s->setCheckable(true);
         s->setChecked(on);
         // Состав панели меняется, а выключатель в ней — поэтому не из его же нажатия

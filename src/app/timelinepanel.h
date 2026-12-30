@@ -366,6 +366,8 @@ private:
     double m_markAt = -1;                      // маркер в руке: где он сейчас, с
     void peek(const QPointF &p);               // кадр под мышью
     bool m_peeking = false;
+    void followMouse(double x);                // временный ползунок под мышью; меньше нуля — убрать
+    double m_mouseLine = -1;
     int m_sets = 0;                            // сколько раз пришёл проект: правка встала или нет
     bool m_undone = false, m_quiet = false;    // quiet — клипы и так были на глазах: без появления
     std::shared_ptr<const std::map<core::Id, engine::TimelineScene::Fade>> m_fades;

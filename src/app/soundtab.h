@@ -118,7 +118,7 @@ private:
     void ducking(QBoxLayout *v);
     QBoxLayout *sections(QBoxLayout *v);
     bool openDetails() const;
-    void effects(QBoxLayout *v, const QString &key, const core::Id &owner);
+    void effects(QBoxLayout *v, const core::Id &owner);
     void oneEar(QBoxLayout *v, bool locked);
     void clipPage(QBoxLayout *v);
     void trackPage(QBoxLayout *v);

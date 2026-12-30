@@ -55,7 +55,7 @@ private:
     Slider *m_volume, *m_near;                // m_near — приближение кадра, 100–1200 %
     QWidget *m_penBar = nullptr;
     bool m_pencil = false;
-    int m_lineX = 0, m_spkX = -1;
+    int m_lineX = 0, m_line2X = -1, m_spkX = -1;
     void refreshTime();
     void closeTime();
     Player *m_player = nullptr;

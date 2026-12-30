@@ -227,33 +227,6 @@ void ProCue::shaped(QBoxLayout *v) {
     }
 }
 
-void ProCue::motion(QBoxLayout *v) {
-    using P = core::AnimPart;
-    QBoxLayout *b = part(v, QStringLiteral("motion"), tx("pro.motion"), [this](const core::Project &p) {
-        core::CueStyle s = in(p);
-        for (const P part : {P::In, P::Out, P::Loop}) if (const int k = core::animOf(s, part)) return animName(part, k);
-        return yes(false);
-    });
-    if (!b) return;
-    const auto list = [&](const char *name, P part) {
-        auto *h = line(b, tx(name));
-        auto *box = new ComboBox(tx(name), {});
-        box->onOpen = [this, box, part] { openAnims(box, part); };
-        m_fill.push_back([this, box, part] { core::CueStyle s = style(); box->setShown(animName(part, core::animOf(s, part)), 0, false); });
-        h->addWidget(box, 1);
-        space(h);
-    };
-    const auto lasts = [&](P part, const char *key_, std::function<double &(core::CueStyle &)> at) {
-        auto *h = number(b, "pro.lasts", key_, {.05, 2, tx("unit.s"), false, 2, .001}, "step.appear.lasts", std::move(at));
-        m_fill.push_back([this, h, part] { core::CueStyle s = style(); const bool on = core::animOf(s, part) && !closed(); for (int i = 0; i < h->count(); ++i) if (QWidget *w = h->itemAt(i)->widget()) w->setEnabled(on); });
-    };
-    list("look.appear", P::In);
-    lasts(P::In, "inMs", [](core::CueStyle &s) -> double & { return s.inMs; });
-    list("vanish.title", P::Out);
-    lasts(P::Out, "outMs", [](core::CueStyle &s) -> double & { return s.outMs; });
-    list("around.title", P::Loop);
-}
-
 // Строкой рядом с местом: на виду, без своего раздела
 void ProCue::stick(QBoxLayout *v) {
     m_bind = new BindBox;

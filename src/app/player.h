@@ -63,6 +63,7 @@ public:
     bool showing() const { return m_showing; }         // показывают правку, пока тянут: проект ещё прежний
     void setZoom(double k);                            // вокруг середины
     void setZoom(const core::Zoom &z);
+    void setRounded(bool on) { m_rounded = on; updateScene(); }        // углы кадра скруглены; на весь экран — нет
 
     // Примерка анимаций надписей на паузе; length — мс
     void playDemo(const letters::Demo &d, double length);
@@ -165,6 +166,7 @@ private:
     int m_holdKey = 0, m_holdStep = 0;
     std::optional<std::int64_t> m_peek;                // какой кадр подсмотрен
     std::optional<engine::PreviewScene::Grips> m_grips;
+    bool m_rounded = true;
     core::Zoom m_zoom;
     std::optional<QPointF> m_drag;                     // средняя кнопка: где была мышь
     bool m_mapDrag = false, m_frameDrag = false;

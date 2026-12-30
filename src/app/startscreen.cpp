@@ -109,7 +109,7 @@ protected:
         theme::text(p, QRectF(0, top + 42, width(), 18), Qt::AlignCenter, tx("start.about"), inter(13.5), QColor(kGray));
         if (!work.isEmpty()) {
             const QRectF b(x, bannerY, kWidth, work.size() * kWorkRow);
-            round(p, b, 9, QColor(0x1f, 0x33, 0x54));
+            round(p, b, 9, QColor(kPicked));
             innerLine(p, b, 9, 1, QColor(0x44, 0x70, 0xb8));
             const QDateTime now = QDateTime::currentDateTime();
             for (int i = 0; i < work.size(); ++i) {
@@ -120,7 +120,7 @@ protected:
             }
         }
         const QRectF z(x, zoneY, kWidth, kZone);
-        round(p, z, 16, hot ? QColor(0x1f, 0x33, 0x54) : QColor(kPanel));
+        round(p, z, 16, hot ? QColor(kPicked) : QColor(kPanel));
         QPen pen(hot ? QColor(kAccent) : QColor(0x4a, 0x5b, 0x7c), 2);
         pen.setCapStyle(Qt::FlatCap);
         pen.setDashPattern({3, 2});

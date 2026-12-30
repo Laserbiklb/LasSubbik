@@ -482,7 +482,7 @@ void CueEditor::resizeEvent(QResizeEvent *) {
 void CueEditor::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    round(p, rect(), 6, QColor(0x1f, 0x33, 0x54));
+    round(p, rect(), 6, QColor(kPicked));
     round(p, m_field->geometry(), 5, QColor(kTop));
     innerLine(p, m_field->geometry(), 5, 1.5, QColor(kAccent));
     const QColor gray(0xb3, 0xc6, 0xe8);

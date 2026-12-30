@@ -664,6 +664,7 @@ void MainWindow::makeTop() {
     for (int i = 0; i < kTabs; ++i) {
         m_tabs[i] = new Button(Button::Tab, tabName(Tab(i)), {}, m_top);
         m_tabs[i]->setChecked(i == 0);
+        m_tabs[i]->setCorners(i == 0, i == kTabs - 1);
         // Вкладка переключается на нажатии, а не на отпускании: так быстрее
         connect(m_tabs[i], &QAbstractButton::pressed, this, [this, i] { setTab(Tab(i)); });
         connect(m_tabs[i], &QAbstractButton::clicked, this, [this, i] { setTab(Tab(i)); });
@@ -683,6 +684,7 @@ void MainWindow::makeTop() {
     m_redo = tool("redo", tx("menu.redo"));
     m_dot = new Dot(m_top);
     m_render = new Button(Button::Primary, tx("top.render"), {}, m_top);
+    m_render->setBright();
     m_top->lower();
 }
 
@@ -763,7 +765,10 @@ void MainWindow::arrange() {
     for (int i = 0; i < kPanels; ++i) {
         if (m_panel[i].floating) continue;
         const bool on = !m_panel[i].hidden;
-        if (on) m_panel[i].widget->setGeometry(q(r[i]));
+        // Просмотр — с полем вокруг: фон поля тот же, что вокруг кадра
+        const QRect at = q(r[i]);
+        const bool room = Panel(i) == Panel::Preview && at.width() > 60 && at.height() > 60;
+        if (on) m_panel[i].widget->setGeometry(room ? at.adjusted(10, m_arrangement.timelineTop ? 8 : 0, -10, -8) : at);
         m_panel[i].widget->setVisible(on);
     }
     const bool empty = !layoutIn().preview && !layoutIn().timeline;
@@ -792,7 +797,13 @@ void MainWindow::arrange() {
     left(m_undo, 28, 8);
     int tabs = 0;
     const int count = kTabs;
-    for (int i = 0; i < count; ++i) tabs += m_tabs[i]->sizeHint().width();
+    // Окно узкое — у вкладок остаются одни слова
+    static constexpr const char *kIcons[] = {"sub", "mask", "frm", "sound"};
+    for (const bool icons : {true, false}) {
+        tabs = 0;
+        for (int i = 0; i < count; ++i) { m_tabs[i]->setIconName(icons ? QString::fromLatin1(kIcons[i]) : QString()); tabs += m_tabs[i]->sizeHint().width(); }
+        if (menuEnd + 8 + tabs + 10 + 14 <= x) break;
+    }
     int t = (width() - tabs) / 2;
     // Имени проекта может не хватить места, а точке «не сохранено» — всегда: вкладки чуть сжимаются
     const int tight = qMax(0, (menuEnd + 8 + tabs + 10 + 14 - x + count - 1) / count);
@@ -1171,6 +1182,7 @@ void MainWindow::setPreviewFull(bool on) {
         if (s.hidden) { m_fullTemp = true; s.hidden = false; if (s.floating) s.window->showPlaced(); }
         hideGrip();
         m_fullWindow = s.floating ? static_cast<FrameWindow *>(s.window) : this;
+        m_player->setRounded(false);
         if (m_fullWindow == this) {
             for (QWidget *w : {static_cast<QWidget *>(m_left), static_cast<QWidget *>(m_right), static_cast<QWidget *>(m_timeline), m_empty, m_splitter, m_sideSplit[0], m_sideSplit[1], m_stackSplit, static_cast<QWidget *>(m_hint), m_top})
                 if (w->parentWidget() == this) w->hide();
@@ -1194,6 +1206,7 @@ void MainWindow::setPreviewFull(bool on) {
     delete m_fullBar;
     FrameWindow *w = m_fullWindow;
     m_fullWindow = nullptr;
+    m_player->setRounded(true);
     m_captionOver = {};                        // мышь сама не двигалась: рамка надписи под ней не нужна
     setUpdatesEnabled(false);
     w->setFullScreen(false);

@@ -99,8 +99,10 @@ void ProPicture::buildRight() {
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(6);
     head(v);
+    v->addWidget(new board::Rule(4));
+    where_(v);                                                 // место двигают чаще всего — оно на виду
+    motionLine(v);
     stick(v);
-    v->addSpacing(4);
     v->addWidget(new board::Rule(4));
     adorn(v);
     v->addSpacing(4);
@@ -117,8 +119,6 @@ void ProPicture::buildRight() {
 }
 
 void ProPicture::sections(QBoxLayout *v) {
-    where_(v);
-    motion(v);
     shaped(v);
 }
 
@@ -135,8 +135,7 @@ void ProPicture::where_(QBoxLayout *v) {
         return r;
     };
     const auto high = [this](const core::Clip &c) { return unitHigh(c); };
-    QBoxLayout *b = part(v, QStringLiteral("place"), tx("pro.place"), [common, high](const core::Project &p) { const auto x = common(p, "size", 0, high); return x ? QString::number(std::round(*x)) : QStringLiteral("—"); });
-    if (!b) return;
+    QBoxLayout *b = v;
     const auto number = [&](const char *name, const Range &r, const char *step, const std::string &row, std::size_t n, std::function<double(const core::Clip &)> k) {
         auto *h = amount(b, tx(name), r, step, [common, row, n, k](const core::Project &p) { return common(p, row, n, k); },
             [this, at, row, n, k](core::Project &p, double x) {

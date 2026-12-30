@@ -48,8 +48,9 @@ public:
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override { return sizeHint(); }
     void setIconSize(qreal s) { m_iconSize = s; }
+    void setBright() { m_bright = true; update(); }            // ярко-синяя: только «Рендер»
     void setKind(Kind k) { m_kind = k; updateGeometry(); update(); }
-    void setIconName(const QString &n) { m_icon = n; update(); }
+    void setIconName(const QString &n) { if (n != m_icon) { m_icon = n; updateGeometry(); update(); } }
     void setColor(const QColor &c) { m_color = c; update(); }  // свой цвет значка или текста
     void setIconColor(const QColor &c) { m_iconColor = c; update(); }   // значок не того цвета, что слова
     void setFill(const QColor &c) { m_fill = c; }              // свой фон вместо обычного
@@ -76,16 +77,21 @@ private:
     int m_weight = 400, m_padL = 10, m_padR = 10, m_gap = 6, m_radius = 5;
     QColor m_color, m_iconColor, m_fill;
     bool m_left = true, m_right = true, m_iconRight = false, m_open = false, m_popup = false, m_nHover = false, m_nDown = false;
+    bool m_bright = false;
     double m_part = -1;
 };
 
 class Switch : public Control {
 public:
     explicit Switch(const QString &name, QWidget *parent = nullptr);
-    QSize sizeHint() const override { return {26, 16}; }
+    QSize sizeHint() const override { return {m_eye ? 20 : 26, m_eye ? 20 : 16}; }
+    void setEye() { m_eye = true; updateGeometry(); update(); }        // глазик: видно — не видно, у эффектов
 
 protected:
     void paintEvent(QPaintEvent *) override;
+
+private:
+    bool m_eye = false;
 };
 
 class CheckBox : public Control {

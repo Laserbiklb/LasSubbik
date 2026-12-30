@@ -524,9 +524,6 @@ void LookTab::buildRight() {
     }, true);
     color(h, "color.text", "step.look.color", [](core::CueStyle &s) -> std::string & { return s.color; });
     diamond(h, tx("look.size"), {"size", "color"});
-    v->addWidget(new board::Rule(4));
-    adorn(v);
-    v->addWidget(new board::Rule(4));
     // ---- место
     h = line(v, tx("look.place"));
     auto *spot = new Segmented(tx("look.place"), {tx("place.top"), tx("place.middle"), tx("place.bottom")}, 2);
@@ -536,7 +533,23 @@ void LookTab::buildRight() {
     h->addWidget(spot, 1);
     diamond(h, tx("look.place"), {"place"});
     wholeOnly(h);
-    h = line(v, tx("look.motion"));
+    motionLine(v);
+    auto *lead = new QVBoxLayout;
+    v->addLayout(lead);
+    stick(lead);
+    wholeOnly(lead);
+    v->addWidget(new board::Rule(4));
+    adorn(v);
+    v->addSpacing(4);
+    this->more(v);
+    settle();
+    if (closed() && !m_lettersOn) m_body->setEnabled(false);                   // запертая реплика: её вид не меняется
+    fill();
+}
+
+// Анимация одной строкой: появление, исчезание и движение — в её окошке
+void LookTab::motionLine(QBoxLayout *v) {
+    auto *h = line(v, tx("look.motion"));
     auto *appear = new ComboBox(tx("look.motion"), {});
     appear->onOpen = [this, appear] { openAnims(appear); };
     // Видно первое из того, что есть: появление, исчезание, движение всё время
@@ -548,15 +561,6 @@ void LookTab::buildRight() {
     });
     h->addWidget(appear, 1);
     wholeOnly(h);
-    auto *lead = new QVBoxLayout;
-    v->addLayout(lead);
-    stick(lead);
-    wholeOnly(lead);
-    v->addSpacing(4);
-    this->more(v);
-    settle();
-    if (closed() && !m_lettersOn) m_body->setEnabled(false);                   // запертая реплика: её вид не меняется
-    fill();
 }
 
 void LookTab::openAnims(ComboBox *box, core::AnimPart part_) {

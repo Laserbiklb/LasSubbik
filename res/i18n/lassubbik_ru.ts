@@ -797,6 +797,8 @@
 <message id="tool.magnet"><source></source><translation>Магнит</translation></message>
 <message id="tool.marker"><source></source><translation>Поставить маркер</translation></message>
 <message id="tool.autokey"><source></source><translation>Ставить точку при каждой правке</translation></message>
+<message id="tool.point.word"><source></source><translation>Точка</translation></message>
+<message id="tool.auto.word"><source></source><translation>Авто</translation></message>
 <message id="range.in"><source></source><translation>Начало отрезка</translation></message>
 <message id="range.out"><source></source><translation>Конец отрезка</translation></message>
 <message id="range.clear"><source></source><translation>Убрать отрезок</translation></message>
@@ -2282,12 +2284,9 @@
 <message id="pro.replace.busy"><source></source><translation>Готовится звук нового видео, готово %1</translation></message>
 <message id="pro.replace.changed"><source></source><translation>Видео не заменено</translation></message>
 <message id="pro.replace.changed.text"><source></source><translation>Проект изменили, пока готовился звук нового видео.</translation></message>
-<message id="pro.place"><source></source><translation>Размер и место</translation></message>
 <message id="pro.fit"><source></source><translation>Как вписать</translation></message>
 <message id="pro.whole"><source></source><translation>Целиком</translation></message>
 <message id="pro.fill"><source></source><translation>Заполнить</translation></message>
-<message id="pro.whole.s"><source></source><translation>целиком</translation></message>
-<message id="pro.fill.s"><source></source><translation>заполнено</translation></message>
 <message id="pro.size"><source></source><translation>Размер</translation></message>
 <message id="pro.turn"><source></source><translation>Поворот</translation></message>
 <message id="pro.x"><source></source><translation>По горизонтали</translation></message>
@@ -2549,8 +2548,6 @@
 <message id="grad.back"><source></source><translation>Обратный</translation></message>
 <message id="grad.note"><source></source><translation>Щелчок по полоске добавляет точку. Чтобы убрать, утяните её вниз.</translation></message>
 <message id="pro.color"><source></source><translation>Цвет</translation></message>
-<message id="pro.lasts"><source></source><translation>Длительность</translation></message>
-<message id="pro.motion"><source></source><translation>Анимация</translation></message>
 <message id="pro.stick"><source></source><translation>Ехать за маской</translation></message>
 <message id="pro.key.away.picture"><source></source><translation>Поставьте курсор времени на выбранную картинку.</translation></message>
 <message id="pro.key.away.cue"><source></source><translation>Поставьте курсор времени на выбранную реплику.</translation></message>

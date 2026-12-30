@@ -23,6 +23,7 @@ struct TimelineScene {
     double since = 0, lasts = 0;
     double cursor = 0;             // красный курсор
     bool bright = false;           // мышь у линии: её можно взять
+    double mouse = -1;             // временный ползунок под мышью, точки от левого края; меньше нуля — нет
     double ruler = 24;             // высота линейки
     struct Stripe { double from = 0, to = 0; bool ready = false; bool operator==(const Stripe &) const = default; };
     std::vector<Stripe> stripes;   // кэш собранных кадров: серая полоска — ждёт счёта, голубая — готово

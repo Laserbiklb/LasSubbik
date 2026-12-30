@@ -42,6 +42,7 @@ struct PreviewScene {
     std::shared_ptr<Painter> painter;
     core::Zoom zoom;
     double scale = 1;              // точек экрана в точке
+    double corner = 0;             // скругление видимых углов кадра, в точках
     // Рамка выбранного видео с ручками, поверх кадра. Точки кадра проекта; линии — за что зацепилось
     struct Grips { core::FrameBox box; core::ProjectSettings frame; std::optional<double> lineX, lineY; bool handles = true; std::vector<core::FrameBox> more; bool corners = false; std::vector<std::vector<core::Spot>> lines; std::vector<core::Spot> pins; std::vector<core::FrameBox> squares; std::optional<std::array<double, 3>> ring;
         // Новая маска, пока её рисуют: оранжевый пунктир. closed — фигура целиком; dots — точки контура, next — куда ведёт мышь
