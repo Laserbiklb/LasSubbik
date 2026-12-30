@@ -84,11 +84,11 @@ static void timeline(Adapter adapter, const char *name) {
     e.setFont(fonts());
     const HWND h = window();
     for (const double k : {1., 1.25, 2.}) {
-        e.attach(h, UINT(800 * k), UINT(200 * k));
+        e.attach(h, UINT(800 * k), UINT(240 * k));
         TimelineScene s;
         s.scale = k;
         s.rows = std::make_shared<core::Rows>(core::rowsOf(project(20)));
-        s.lanes = core::lanes(*s.rows, 176);
+        s.lanes = core::lanes(*s.rows, 216);
         s.view = {0, 20};
         s.cursor = 15;
         s.lost = std::make_shared<std::set<core::Id>>(std::set<core::Id>{{1, 4}});
@@ -96,7 +96,7 @@ static void timeline(Adapter adapter, const char *name) {
         e.setScene(h, s);
         const Shot p = shoot(e, h);
         save(p, std::string("таймлайн_") + name + "_" + std::to_string(int(k * 100)));
-        CHECK(p.w == int(800 * k) && p.h == int(200 * k));
+        CHECK(p.w == int(800 * k) && p.h == int(240 * k));
         const auto at = [&](double seconds, int row, double part = .8) { return p.at(int(seconds * 20 * k), int((24 + s.lanes[std::size_t(row)].y + s.lanes[std::size_t(row)].h * part) * k)); };
         CHECK(at(19.5, 3) == 0x364250 && at(29, 3) == 0x364250 && at(31, 3) == 0x1b1b1b && at(19, 4) == 0x262d2a && at(39, 4) == 0x272b2f);
         CHECK(at(1.3, 0) == 0x3b4450 && at(1.8, 0) == 0x1b1b1b && at(11, 2) == 0x413a59 && at(0, 0, .5) == 0x8ea6c4);

@@ -17,7 +17,7 @@ QList<GuideChapter> guideChapters(const std::function<QString(const QString &)> 
 
 class GuideWindow : public Dialog {
 public:
-    static constexpr int kWide = 880, kTall = 680;
+    static constexpr int kWide = 880, kTall = 712;
     GuideWindow(QWidget *owner, QList<GuideChapter> chapters, bool first);
     void choose(int i);                        // глава от нуля
     int chapter() const { return m_at; }

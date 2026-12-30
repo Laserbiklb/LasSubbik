@@ -85,7 +85,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     const int low = z->body().height();
     click(z->moreButton());
     CHECK(!z->boxBox()->isHidden() && z->moreButton()->text() == "Скрыть редкое" && z->extra().isEmpty() && s.value("renderMore").toBool());
-    CHECK(until([&] { return z->body().height() == low + 249; }, 3000));
+    CHECK(until([&] { return z->body().height() == low + 249 || (z->body().height() > low && z->body().height() + 60 >= z->screen()->availableGeometry().height()); }, 3000));      // на низком экране — сколько помещается
     CHECK(z->boxBox()->shown() == "MP4" && z->codecBox()->shown() == "H.264" && z->fpsBox()->shown() == "Как в проекте, 30" && z->soundBox()->shown() == "AAC 320 кбит/с" && z->normBox()->shown() == "Соцсети, −14");
     CHECK(z->check(0)->isChecked() && !z->check(1)->isEnabled() && !z->check(3)->isEnabled() && z->check(4)->isEnabled());
     CHECK(z->makerBox()->itemEnabled(0) && z->makerBox()->itemEnabled(1) && z->check(1)->toolTip().startsWith("10 бит умеют"));

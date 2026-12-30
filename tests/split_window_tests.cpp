@@ -107,8 +107,9 @@ static void work(MainWindow &w, const QString &dir, const QString &models) {
     TaskWindow *tw = nullptr;
     CHECK(until([&] { return (tw = w.tasks().windowOf(id)) != nullptr; }));
     if (tw) { CHECK(tw->title() == "Отделить голос от музыки"); QTest::qWait(300); shot(*tw, "Голос-ход"); }
+    CHECK(button() && !button()->isEnabled() && button()->text() != "Отделить голос от музыки");       // на кнопке — проценты, второй раз не нажать
     press();
-    CHECK(!told("Голос уже отделяется").isEmpty() && f.calls == 1);
+    CHECK(f.calls == 1);
     f.hold = 0;
     CHECK(idle() && until([&] { return halves(true).size() == 1; }) && step() == "Отделить голос от музыки" && halves(false).size() == 1);
     CHECK(told("Голос отделён (видеокартой, ").startsWith("Фон стоит на месте звука"));
@@ -205,7 +206,11 @@ static void work(MainWindow &w, const QString &dir, const QString &models) {
 
     // Вся дорожка: все голоса — на одной новой, один шаг; составной и уже разделённые — мимо
     f.slow = true;
-    { Project p = duplicate(now(), {film, sound}).project; p = duplicate(p, {film, sound}).project; w.workspace().edit(p, "Дублирование"); }
+    {
+        Project p = now();
+        for (int i = 1; i < 3; ++i) { const Id both = Id::make(); for (const Id &one_ : {film, sound}) { Clip c = *p.get<Clip>(one_); c.id = Id::make(); c.link = both; c.start += i * c.length; p.put(c); } }
+        w.workspace().edit(p, "Дублирование");
+    }
     QTest::qWait(60);
     const Id lane_ = now().get<Clip>(sound)->track;
     CHECK(soundsOn(now(), lane_).size() >= 2);

@@ -212,7 +212,7 @@ static void work(MainWindow &w, const QString &dir, const QString &real) {
         CHECK(formed(*m) && frames.size() >= 48 && good(id, 1) && good(id, 1.52) && good(id, 2.2) && good(id, 2.88));
         // Предмет пропал на третьей секунде
         CHECK(told("Предмет потерян на") && std::abs(double(pl.place()) / double(kFlicks) - 2.96) < .05);
-        CHECK(w.hintBar()->shown().startsWith("Слежение готово, ключей: ") && button("Убрать слежение") && !button("Остановить"));
+        CHECK(w.hintBar()->shown().startsWith("Слежение готово, точек: ") && button("Убрать слежение") && !button("Остановить"));
         CHECK(std::get<engine::TimelineScene>(w.timeline()->view()->scene()).live.at.empty());
     }
     pl.go(kFlicks * 2, false);
@@ -227,7 +227,7 @@ static void work(MainWindow &w, const QString &dir, const QString &real) {
     forget();
     wait = 0;
     push("Назад от курсора");
-    CHECK(told("Точки стоят на кадре") && until([&] { return w.hintBar()->shown().startsWith("Слежение готово, ключей: 26."); }));
+    CHECK(told("Точки стоят на кадре") && until([&] { return w.hintBar()->shown().startsWith("Слежение готово, точек: 26."); }));
     // Остановили рукой: найденное остаётся
     wait = 40;
     calls = 0;
@@ -235,7 +235,7 @@ static void work(MainWindow &w, const QString &dir, const QString &real) {
     push("Вперёд от курсора");
     CHECK(until([&] { return calls > 8; }));
     push("Остановить");
-    CHECK(until([&] { return w.hintBar()->shown().startsWith("Слежение остановлено, ключей: "); }));
+    CHECK(until([&] { return w.hintBar()->shown().startsWith("Слежение остановлено, точек: "); }));
     // Отменили то, с чего начинали, — найденное не вставляется
     forget();
     calls = 0;
@@ -373,7 +373,7 @@ static void hold(MainWindow &w, const QString &dir, const QString &real) {
         CHECK(worst < 1.5 && !formed(*m) && tracked(*m) && (lookOf(*m).corners.has_value() == (i == 1)));
         CHECK(keyFrames(now(), *m).size() >= 2 && keyFrames(now(), *m).size() < 40);
         CHECK(told("Предмет потерян на") && std::abs(double(pl.place()) / double(kFlicks) - 2.96) < .05);
-        CHECK(w.hintBar()->shown().startsWith("Слежение готово, ключей: ") && !w.hintBar()->shown().contains("Считал") && button("Убрать слежение"));
+        CHECK(w.hintBar()->shown().startsWith("Слежение готово, точек: ") && !w.hintBar()->shown().contains("Считал") && button("Убрать слежение"));
         pl.go(kFlicks * 2, false);
         snap(i ? "Слежение-за-поверхностью-готово" : "Слежение-за-предметом-готово");
         // Назад с середины: уже стоит верно
@@ -406,7 +406,7 @@ static void hold(MainWindow &w, const QString &dir, const QString &real) {
     if (!ran) std::printf("  слежение встало: вызовов %d за %lld мс, строка «%s»\n", int(calls), spent.elapsed(), qPrintable(w.hintBar()->shown()));      // раз было в облаке 27.12.2026
     CHECK(ran);
     push("Остановить");
-    CHECK(until([&] { return w.hintBar()->shown().startsWith("Слежение остановлено, ключей: "); }) && wrong(id, .2) < 1.5);
+    CHECK(until([&] { return w.hintBar()->shown().startsWith("Слежение остановлено, точек: "); }) && wrong(id, .2) < 1.5);
     w.commands().trigger("undo");
     w.commands().trigger("undo");
 }

@@ -104,7 +104,7 @@ bool Leftover::dropSettings() const {
         const std::string n = toUtf8(p.filename());
         if (p == models || p == cache) fs::remove(p, e);      // пустая — не нужна
         // Стирается только своё, по именам: рядом человек мог сохранить что угодно
-        else if (const bool own = p == data || n == kHomeTemp || n.starts_with("settings.") || n.starts_with("fonts.json") || n.starts_with("plugins.json") || n.starts_with("moved.json"); !own) continue;
+        else if (const bool own = p == data || n == kHomeTemp || n.starts_with("settings.") || n.starts_with("fonts.json") || n.starts_with("plugins.json") || n.starts_with("moved.json"); !own) { if (fs::is_directory(p, e)) fs::remove(p, e); }      // чужое цело; пустая папка не нужна, с файлами — не удалится
         else ok = removeTree(p) && ok;
     }
     std::error_code e;

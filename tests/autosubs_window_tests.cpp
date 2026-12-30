@@ -307,7 +307,7 @@ static void naming(MainWindow &w, Settings &s, const QString &models) {
     item("Определить в готовых субтитрах").run();
     CHECK(until([&] { return w.library().asking() != nullptr; }));
     if (auto *a = w.library().asking()) {
-        CHECK(a->title() == "Чтобы определить, кто говорит, нужно скачать модель" && a->yes()->text() == "Скачать 33 МБ");
+        CHECK(a->title() == "Для «Кто говорит» нужна модель" && a->yes()->text() == "Скачать 33 МБ");
         if (a->yes()->text() != "Скачать 33 МБ") std::printf("  %s\n", qPrintable(a->yes()->text()));
         QTest::qWait(60);
         if (!shots.isEmpty()) a->grab(a->body()).save(shots + "/Кто-говорит-скачать.png");

@@ -251,9 +251,10 @@ static void time(MainWindow &w, Settings &s) {
     type("30к");
     CHECK(p.cursor() == p.grid().time(30));
     type("1:00");
-    CHECK(p.cursor() == p.end());
+    const auto far_ = p.cursor();
+    CHECK(far_ == p.grid().snap(core::kFlicks * 60) && far_ > p.end());        // за конец ролика тоже можно: туда вставляют
     type("абв");
-    CHECK(strip->timeField() && strip->timeField()->hasError() && toasts(w).contains("Время не разобрано") && p.cursor() == p.end());
+    CHECK(strip->timeField() && strip->timeField()->hasError() && toasts(w).contains("Время не разобрано") && p.cursor() == far_);
     if (strip->timeField()) { strip->timeField()->setText("1"); QTest::keyClick(strip->timeField(), Qt::Key_Return); }
     CHECK(!strip->timeField() && p.cursor() == core::kFlicks);
     open();
@@ -445,7 +446,14 @@ static void tracks(MainWindow &w, Settings &s) {
     // Ролик добавили в пустой проект — он виден целиком
     CHECK(until([&] { return p.strips()->stats().quiet && p.strips()->stats().read > 3; }) && p.strips()->stats().waves >= 1);
     saveWhole(w, "полоски");
-    CHECK(t.rows().rows.size() == 4 && t.lanes().size() == 4 && core::lanesHeight(t.lanes()) <= v->height() - 24);
+    CHECK(t.rows().rows.size() == 2 && core::lanesHeight(t.lanes()) <= v->height() - 24);     // новый проект — «Видео 1» и «Аудио 1»
+    {   // дальше нужны четыре дорожки
+        core::Project more = w.workspace().project();
+        core::addTrack(more, core::TrackType::Video, "Видео");
+        core::addTrack(more, core::TrackType::Audio, "Аудио");
+        w.workspace().edit(more, "Ещё дорожки");
+    }
+    CHECK(t.rows().rows.size() == 4 && t.lanes().size() == 4);
     CHECK(t.bar()->thumb().isEmpty() && t.scale()->isEnabled());
     const double before = t.shown().scale;
     // Две минуты: видео со звуком, реплики, маска, музыка, запертая и выключенная дорожки
@@ -914,8 +922,9 @@ static void montage(MainWindow &w, Settings &s) {
     w.commands().trigger("undo");
     w.commands().trigger("undo");
     QTest::mouseClick(v, Qt::LeftButton, {}, at(7, v1));
+    const auto till_ = p.end();
     w.commands().trigger("duplicate");
-    CHECK(count() == 8 && p.end() == second(12) && title() == "Дублирование");
+    CHECK(count() == 8 && p.end() == till_ && title() == "Дублирование");      // копия — на то же время, дорожкой выше
     w.commands().trigger("undo");
     // «Соединить»: щелчок берёт всех, цепочка у имени
     QTest::mouseClick(v, Qt::LeftButton, {}, at(1, v1));

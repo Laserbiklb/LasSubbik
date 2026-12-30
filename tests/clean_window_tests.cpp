@@ -437,7 +437,7 @@ static void attach(MainWindow &w, Settings &) {
         QTest::qWait(60);
         CHECK(title() == "Вотермарка: за маской" && bindOf(now(), kMark));
         auto *behind = w.decor().mark()->control<ComboBox>("За маской");
-        CHECK(behind && behind->shown().contains("00:00") && w.decor().mark()->control<ComboBox>("Где")->shown() == "За предметом целиком");
+        CHECK(behind && behind->shown().contains("00:00") && w.decor().mark()->control<ComboBox>("Где")->shown() == "За предметом");
         QTest::qWait(80);
         saveWhole(w, "Привязка-знак");
         w.decor().mark()->control<ComboBox>("Где")->onChange(0);

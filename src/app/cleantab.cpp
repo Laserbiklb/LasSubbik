@@ -371,7 +371,7 @@ void CleanTab::settings(QBoxLayout *v) {
             auto *f = new NumberField(tx(name), 0, 0, frames ? 1e7 : 1e6, frames ? 0 : 3);
             f->setUnit(tx(frames ? "unit.frames" : "unit.s"));
             f->setStep(frames ? 1 : .1);
-            f->setFixedSize(88, 28);
+            f->setFixedSize(72, 28);
             r->addWidget(f);
             return std::pair(f, r);
         };
@@ -381,6 +381,7 @@ void CleanTab::settings(QBoxLayout *v) {
         const auto [length, second] = field("pro.length");
         auto *whole = plain(tx("film.whole"));
         whole->setProperty("edits", true);
+        whole->setPadding(6, 6);                   // строка помещается и в узкой панели
         second->addWidget(whole);
         second->addStretch();
         const core::Names names{.masks = tx("track.masks").toStdString()};

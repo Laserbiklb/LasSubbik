@@ -68,7 +68,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     if (!w.guide()) return;
     CHECK(w.guide()->count() == 14 && w.guide()->chapter() == 0 && !w.guide()->backButton()->isEnabled() && w.guide()->nextButton()->isEnabled());
     const QSize most = w.screen()->availableGeometry().size() - QSize(16, 16);        // экран меньше — и окно меньше
-    CHECK(w.guide()->body().size() == QSize(880, 680).boundedTo(most));
+    CHECK(w.guide()->body().size() == QSize(880, 712).boundedTo(most));
     w.guide()->tryButton()->click();
     CHECK(until([&] { return w.guideLight() && w.guideLight()->isVisible(); }) && !w.guide()->isVisible());
     if (w.guideLight()) {
@@ -134,6 +134,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     for (int i = 0; i < 14; ++i) {
         w.openGuide(i);
         w.guide()->tryButton()->click();
+        if (i == 4) { CHECK(until([&] { return w.guide() && !w.guideLight(); })); continue; }      // «Перевести» без реплик серая: на неё не показывают, гайд остаётся
         const bool lit = until([&] { return w.guideLight() && w.guideLight()->isVisible(); }, 3000);
         if (!lit) std::printf("    не нашлась кнопка главы %d\n", i + 1);
         CHECK(lit);
