@@ -36,6 +36,7 @@ QColor mix(const QColor &a, const QColor &b, double k);
 void appear(QWidget *window, const QPoint &from);      // окошко проступает, подъезжая со сдвига from. Звать до показа
 void leave(QWidget *window);                            // окошко сейчас скроется: его отпечаток гаснет сам, мышь сквозь него
 void fadeAway(QWidget *window);                         // погасить само окно и удалить; щелчки уже идут сквозь него
+void hush(QWidget *window);                             // убрать листы сейчас: кто ищет настоящие кнопки, видит их
 void arrive(QWidget *panel);                            // содержимое панели сменилось: мягко проступает
 
 // Панель до и после перестройки: строки раздвигаются или смыкаются. Высота та же — ничего не происходит

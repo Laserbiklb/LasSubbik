@@ -162,7 +162,7 @@ void MainWindow::makeSubs() {
 void MainWindow::showSubs() {
     if (!m_cues) return;
     const core::Project &p = m_workspace->project();
-    const core::Id shown = m_workspace->at() ? m_workspace->at() : m_workspace->session().id();
+    const core::Id shown = m_workspace->at() ? m_workspace->at() : m_workspace->session().opened();
     const bool other = !(shown == m_cuesIn);
     bool changed = std::exchange(m_cuesAgain, false) || other;
     const auto differs = [&](const core::ObjectPtr &, const core::ObjectPtr &) { changed = true; };
@@ -446,9 +446,9 @@ void MainWindow::loadSubs(const QStringList &files, std::function<core::Added()>
             got->push_back(std::move(r));
         }
         std::stable_sort(got->begin(), got->end(), [](const Read_ &a, const Read_ &b) { return core::nameBefore(nameOf(a.path).toStdString(), nameOf(b.path).toStdString()); });
-    }, [this, got, with, id = m_workspace->session().id()] {
+    }, [this, got, with, id = m_workspace->session().opened()] {
         --m_importing;
-        if (m_workspace->session().id() != id) return;
+        if (m_workspace->session().opened() != id) return;
         // Не загрузились: один файл — словами о нём, несколько — одной плашкой
         QStringList bad;
         std::vector<std::pair<QString, std::vector<core::FileCue>>> good;
@@ -523,8 +523,8 @@ void MainWindow::takeInside(const subsin::Track &t, const core::Id &clip, std::i
         out->fail = media::readSubs(t.path.toStdWString(), t.stream, raw, c.stop(), [&c](double p) { c.part(p); });
         if (out->fail == media::Fail::None) out->file = core::readTrack(raw.cues, raw.kind, raw.header);
     };
-    s.done = [this, out, clip, at, open = m_workspace->at(), name = nameOf(t.path), id = m_workspace->session().id()](bool stopped) {
-        if (stopped || m_workspace->session().id() != id) return;
+    s.done = [this, out, clip, at, open = m_workspace->at(), name = nameOf(t.path), id = m_workspace->session().opened()](bool stopped) {
+        if (stopped || m_workspace->session().opened() != id) return;
         if (out->fail != media::Fail::None) { m_messages->show(core::MessageKind::Error, tx("subs.in.failed"), name); return; }
         if (out->file.state != core::CueFile::Good) { m_messages->show(core::MessageKind::Info, tx("subs.in.empty"), name); return; }
         const int count = int(out->file.cues.size());

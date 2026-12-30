@@ -21,6 +21,7 @@ void MainWindow::foldPicked() {
     if (!r.clip) return;
     if (!m_workspace->edit(std::move(r.project), tx("step.comp"))) return;
     m_timeline->setPicked({r.clip});
+    if (r.rides) m_messages->show(core::MessageKind::Info, tx("comp.rides"), tx("comp.rides.text"));
     if (!r.parted.empty()) m_messages->show(core::MessageKind::Info, tx("comp.parted").arg(QString::fromStdString(r.parted[0].first), QString::fromStdString(r.parted[0].second)), tx("comp.parted.text"));
 }
 

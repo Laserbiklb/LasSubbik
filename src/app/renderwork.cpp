@@ -343,7 +343,7 @@ void MainWindow::checkRender(const RenderOrder &order) {
         if (!got->writes) return w->refuse(tx("render.no.write"), F::Folder);
         if (got->used) return w->refuse(tx("render.used"), F::Name);
         auto ans = std::make_shared<RenderAnswers>();
-        ans->project = m_workspace->session().id();
+        ans->project = m_workspace->session().opened();
         ans->turn = ++m_renderTurn;
         // «Отмена» в любом из вопросов возвращает в окно
         askPlace(w, *got, order, ans, [this, w, ans](const RenderOrder &o) {
@@ -422,7 +422,7 @@ void MainWindow::askLacks(std::function<core::Project()> project, const RenderOr
         if (const auto all = letters::systemFonts()) for (const std::string &f : got->needs.fonts) if (!all->known(f)) got->lacks.fonts << QString::fromStdString(f);
         got->noCover = got->needs.cover && (got->needs.coverPath.empty() || !there(got->needs.coverPath));
     }, [this, got, project, o, a, go] {
-        if (!m_editing || !(m_workspace->session().id() == a->project)) return;
+        if (!m_editing || !(m_workspace->session().opened() == a->project)) return;
         const auto is = [&](const char *kind, const QString &what) { return a->agreed.contains(kind + what.toStdString()); };
         QList<BeforeWindow::Row> rows;
         std::vector<std::string> keys;
@@ -479,7 +479,7 @@ void MainWindow::askLacks(std::function<core::Project()> project, const RenderOr
         }
         if (!window) return go();
         whenFree([this, rows, keys, files = files + cubes, project, o, a, go] {
-            if (!(m_workspace->session().id() == a->project)) return;
+            if (!(m_workspace->session().opened() == a->project)) return;
             m_before = new BeforeWindow(this, rows);
             m_before->onGo = [a, keys, files, go] { a->agreed.insert(keys.begin(), keys.end()); a->files += files; go(); };
             m_before->onFind = [this, project, o, a, go] { lookForLost(false, [this, project, o, a, go] { askLacks(project, o, a, go); }); };
@@ -505,7 +505,7 @@ void MainWindow::fetchThenRender(const RenderOrder &o, AnswersPtr a) {
     // Картинка возьмётся из исходника — кодировщик не понадобится, качать его незачем
     if (renderFetch || !o.setup.cpu || render::cpuCan(o.setup.codec) || !coderPath().empty()) return go(false);
     lookOriginal(o.setup, o.span, [this, a, go](std::optional<double> copy) {
-        if (a->turn == m_renderTurn && m_editing && !renderTask() && !m_renderWindow && m_workspace->session().id() == a->project) go(copy.has_value());
+        if (a->turn == m_renderTurn && m_editing && !renderTask() && !m_renderWindow && m_workspace->session().opened() == a->project) go(copy.has_value());
     });
 }
 
@@ -573,7 +573,7 @@ std::optional<fs::path> MainWindow::fetchNow(std::stop_token stop) {
 
 // Скачалось — может быть, через час: всё проверяется заново, но спрашивается только новое
 void MainWindow::resumeRender(RenderOrder o, AnswersPtr a) {
-    if (a->turn != m_renderTurn || !m_editing || !(m_workspace->session().id() == a->project)) return;      // начали другой рендер или закрыли проект
+    if (a->turn != m_renderTurn || !m_editing || !(m_workspace->session().opened() == a->project)) return;      // начали другой рендер или закрыли проект
     if (m_renderWindow && m_renderWindow->isVisible()) return m_renderWindow->raise();      // закрытое удаляется чуть позже
     if (const int id = renderTask()) return m_tasks->openWindow(id);
     if (m_voice->refuse()) return;
@@ -774,7 +774,7 @@ void MainWindow::renderDone(std::shared_ptr<RenderRun> run, const render::TakeRe
     if (r.renamed != render::Renamed::No) text << tx(r.renamed == render::Renamed::Busy ? "render.name.busy" : r.renamed == render::Renamed::Used ? "render.name.used" : "render.name.there").arg(QFileInfo(o.file).fileName());
     if (!run->answers->files.isEmpty()) text << tx("render.without.files").arg(listed(run->answers->files));
     if (!r.sound.without.empty()) { QStringList plugs; for (const std::string &n : r.sound.without) plugs << QString::fromStdString(n); text << tx("render.without.plugs").arg(listed(plugs)); }
-    if (!r.fitted.empty() && m_workspace->session().id() == run->answers->project) {
+    if (!r.fitted.empty() && m_workspace->session().opened() == run->answers->project) {
         const std::set<core::Id> wait = core::fitWaiting(m_workspace->whole()).imports;       // на таймлайне шаг ещё ждёт
         if (std::any_of(r.fitted.begin(), r.fitted.end(), [&](const core::Id &i) { return wait.contains(i); })) text << tx("render.fit.waits");
     }
@@ -840,7 +840,7 @@ void MainWindow::retryRender(std::shared_ptr<RenderRun> run) {
             const Checked::Space &s = got->less.front();
             return renderFailed(run, tx("render.space").arg(diskName(s.root)) + QStringLiteral(". ") + tx("render.space.text").arg(sizeText(quint64(s.need), 2), sizeText(s.free, 2)), {});
         }
-        run->answers->project = m_workspace->session().id();
+        run->answers->project = m_workspace->session().opened();
         askLacks([this, run] { return run->job.project = found(run->job.project, m_workspace->whole()); }, run->order, run->answers, [this, run] {
             if (renderTask() || fetchCoder(run->order.setup, {tx("render.start"), [this, run] { retryRender(run); }})) return;
             runRender(run);

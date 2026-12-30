@@ -240,7 +240,7 @@ void gather(const Project &p, std::vector<OneCue> &all, int depth) {
     const Grid g(p);
     p.each<Clip>([&](const Clip &c) {
         const auto t = p.get<Track>(c.track);
-        if (!t || !t->visible || c.off || t->type == int(TrackType::Audio) || !isCompound(p, c)) return;
+        if (!t || !t->visible || t->type == int(TrackType::Audio) || !isCompound(p, c)) return;
         const auto in = contentOf(p, c.media);
         if (!in) return;
         std::vector<OneCue> inner;

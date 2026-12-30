@@ -32,7 +32,10 @@ std::optional<Cross> crossOf(const Project &p, const Clip &a) {
     if (!a.joinTo || a.joinLength <= 0) return {};
     const auto b = p.get<Clip>(a.joinTo);
     if (!b || !meet(p, a, *b)) return {};
-    const std::int64_t n = std::min({a.joinLength, a.length, b->length, kMost}) / (2 * kSample) * (2 * kSample);
+    std::int64_t most = std::min({a.joinLength, a.length, b->length, kMost});
+    const auto known = [&](const Clip &c) { const auto m = p.get<Media>(c.media); return m && m->duration > 0; };      // длина файла ещё не прочитана — не ограничиваем
+    if (a.joinType != kHush && known(a) && known(*b)) most = std::min(most, crossRoom(p, a, *b));       // поменяли скорость — за краем осталось меньше
+    const std::int64_t n = most / (2 * kSample) * (2 * kSample);
     if (n < kLeast) return {};
     return Cross{a.id, b->id, b->start, n, a.joinType == kHush};
 }
@@ -97,9 +100,12 @@ std::map<Id, std::shared_ptr<const Clip>> heardWider(const Project &p) {
     const auto of = [&](const Id &id) -> Clip & { auto &c = all[id]; if (!c) c = std::make_shared<Clip>(*p.get<Clip>(id)); return *c; };
     for (const Cross &x : joins) {
         Clip &a = of(x.left), &b = of(x.right);
+        const bool same = a.media == b.media && a.stream == b.stream && a.reversed == b.reversed && a.speedNum * b.speedDen == b.speedNum * a.speedDen &&
+                          std::abs(a.reversed ? pieceEnd(b) - a.in : pieceEnd(a) - b.in) <= 2 * kSample;
         if (!x.hush) { grow(a, 0, x.length / 2); grow(b, x.length / 2, 0); }
         a.fadeOut = b.fadeIn = x.hush ? x.length / 2 : x.length;
-        a.fadeOutShape = b.fadeInShape = Fade::Smooth;             // по мощности: вместе — ровная громкость
+        // По мощности: вместе — ровная громкость. Разрез одной записи — та же волна с двух сторон: ей ровно по прямой
+        a.fadeOutShape = b.fadeInShape = !x.hush && same ? Fade::Even : Fade::Smooth;
     }
     return {all.begin(), all.end()};
 }

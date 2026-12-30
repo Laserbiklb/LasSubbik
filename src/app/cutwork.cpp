@@ -103,10 +103,20 @@ void MainWindow::runCuts(std::shared_ptr<std::vector<CutJob>> jobs, std::functio
     m_hint->flash(tx("cut.busy"), 60000);
     holdPaint();
     showDecor();
-    report::background(this, [jobs, work] { for (CutJob &j : *jobs) work(j); }, [this, jobs, hold = s.holdData(), at = m_workspace->at(), id = s.id(), data = s.dataFolder()] {
+    report::background(this, [jobs, work] { for (CutJob &j : *jobs) work(j); }, [this, jobs, hold = s.holdData(), at = m_workspace->at(), id = s.opened(), data = s.dataFolder()] {
         m_cutting = false;
         holdPaint();
-        if (!(m_workspace->session().id() == id) || m_workspace->session().dataFolder() != data) return showDecor();
+        m_hint->unflash();
+        if (!(m_workspace->session().opened() == id)) return showDecor();
+        // Проект за это время сохранили в другое место: готовое — туда же
+        if (const core::fs::path now = m_workspace->session().dataFolder(); now != data) for (const CutJob &j : *jobs) if (const std::string head = core::dataName(""); j.good && j.cut.path.starts_with(head)) {
+            const core::fs::path name = core::fromUtf8(j.cut.path.substr(head.size()));
+            std::error_code ec;
+            if (core::fs::exists(now / name, ec)) continue;
+            core::fs::create_directories((now / name).parent_path(), ec);
+            core::fs::create_hard_link(data / name, now / name, ec);
+            if (ec) core::fs::copy_file(data / name, now / name, ec);
+        }
         m_voice->later([this, jobs, hold, at] {
             core::Project q = viewAt(at);
             if (!q.settings()) return showDecor();
@@ -176,10 +186,10 @@ void MainWindow::cutAround(const core::Id &clip, const core::Spot &from, const c
         points = {{a, 2}, {b, 3}};
     }
     stopFrameBox();
-    const auto go = [this, clip, points, media = m->id, project = m_workspace->session().id()] {
+    const auto go = [this, clip, points, media = m->id, project = m_workspace->session().opened()] {
         const core::Project &now = m_workspace->project();
         const auto k = now.get<core::Clip>(clip);
-        if (!m_editing || m_cutting || !(m_workspace->session().id() == project) || !k || !(k->media == media) || !core::canCut(now, *k)) return;
+        if (!m_editing || m_cutting || !(m_workspace->session().opened() == project) || !k || !(k->media == media) || !core::canCut(now, *k)) return;
         core::Session &s = m_workspace->session();
         auto jobs = std::make_shared<std::vector<CutJob>>(1);
         jobs->front().source = *now.get<core::Media>(media);
@@ -211,9 +221,9 @@ void MainWindow::checkFiles() {
     if (files->empty()) return;
     m_checkingFiles = true;
     auto now = std::make_shared<std::map<core::Id, std::string>>();
-    report::background(this, [files, now] { for (const auto &[id, path] : *files) { const auto there = core::stampOf(core::realPath(path)); now->emplace(id, there ? there->text() : std::string()); } }, [this, now, id = m_workspace->session().id()] {
+    report::background(this, [files, now] { for (const auto &[id, path] : *files) { const auto there = core::stampOf(core::realPath(path)); now->emplace(id, there ? there->text() : std::string()); } }, [this, now, id = m_workspace->session().opened()] {
         m_checkingFiles = false;
-        if (!(m_workspace->session().id() == id)) return;
+        if (!(m_workspace->session().opened() == id)) return;
         std::vector<core::Id> other;
         for (const auto &[media, mark] : *now) {
             if (mark.empty()) { m_fileMarks[media] = mark; continue; }
@@ -240,9 +250,9 @@ void MainWindow::checkCuts() {
             const std::string print = core::printOf(file);
             if (!print.empty() && print != s.taken) found->push_back({s.media, s.path, std::int64_t(there->size), print});
         }
-    }, [this, found, id = m_workspace->session().id()] {
+    }, [this, found, id = m_workspace->session().opened()] {
         m_checkingCuts = false;
-        if (found->empty() || !(m_workspace->session().id() == id)) return;
+        if (found->empty() || !(m_workspace->session().opened() == id)) return;
         m_voice->later([this, found] {
             if (m_workspace->session().doc.canRedo()) return;      // шаг стёр бы отменённое
             std::erase_if(*found, [this](const New &n) { return !m_cutsTold.insert(n.print).second; });     // предложили и отменили

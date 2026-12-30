@@ -1,4 +1,5 @@
 #include "arrange.h"
+#include "duck.h"
 #include "cross.h"
 #include "frameindex.h"
 #include "join.h"
@@ -330,6 +331,14 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
         if (w.copy) out.pieces.insert(as);
     }
     if (!w.copy) out.pieces = m_all;
+    if (w.copy) for (const auto &[from, as] : m_copies) {      // скопировали обе половины — переход между ними тоже
+        const auto was = m_base.get<Clip>(from), now = out.project.get<Clip>(as);
+        const auto mate = was && was->joinTo ? m_copies.find(was->joinTo) : m_copies.end();
+        if (!now || mate == m_copies.end()) continue;
+        Clip n = *now;
+        n.joinTo = mate->second; n.joinLength = was->joinLength; n.joinType = was->joinType;
+        out.project.put(std::move(n));
+    }
     if (w.copy) { rebind(out.project, m_copies); newPairs(out.project, out.pieces); }
     if (planned) {
         Project shown = m_base;
@@ -502,6 +511,7 @@ void tidy(Project &p, const Project &was) {
         const auto t = p.get<Track>(id);
         if (!t || now.contains(id) || t->main || t->locked) continue;
         if (t->type == int(TrackType::Audio) && (t->volume != 1 || t->balance || t->muted || t->solo || !t->sounds.empty() || t->duck.under || !(t->place == PlaceUse()) || !(t->voice == VoiceUse()))) continue;
+        if (t->type == int(TrackType::Audio) && leads(p, id)) continue;        // под неё тихнет музыка: запись положат заново
         p.erase<Track>(id);
     }
 }

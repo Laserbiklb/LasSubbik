@@ -172,7 +172,45 @@ static void mendMark(Project &all) {
     all.put(std::move(t));
 }
 
-Loaded loadProject(const fs::path &file) {
+// Баланс дорожек из 2.0.3 стал эффектом кусков — и в шагах отмены тоже: иначе отмена вернула бы куски без него
+static void mendBalance(State &s) {
+    std::map<Id, int> lanes;
+    s.project.each<Track>([&](const Track &t) { if (t.balance) lanes[t.id] = std::clamp(t.balance, -100, 100); });
+    balanceToClips(s.project);
+    for (StepPtr &step : s.steps) {
+        if (lanes.empty() && step->stored().find("\"balance\"") == std::string::npos) continue;
+        if (step->broken()) continue;
+        std::vector<Change> all = step->changes();
+        bool changed = false;
+        for (Change &c : all) for (ObjectPtr *o : {&c.before, &c.after}) {
+            if (!*o) continue;
+            if (c.kind == Kind::Track) {
+                Track t = static_cast<const Track &>(**o);
+                if (!t.balance) continue;
+                t.balance = 0;
+                *o = std::make_shared<const Track>(std::move(t));
+                changed = true;
+            } else if (c.kind == Kind::Clip) {
+                Clip k = static_cast<const Clip &>(**o);
+                const auto lane = lanes.find(k.track);
+                if (lane == lanes.end() || std::any_of(k.sounds.begin(), k.sounds.end(), [](const SoundEffect &e) { return e.type == SoundFx::Balance; })) continue;
+                const int id = addSound(k.sounds, SoundFx::Balance);
+                soundOf(k.sounds, id)->v[0] = lane->second;
+                *o = std::make_shared<const Clip>(std::move(k));
+                changed = true;
+            }
+        }
+        if (changed) step = std::make_shared<const Step>(step->serial, step->title, step->time, std::move(all));
+    }
+}
+
+void mendOld(State &s) {
+    mendMark(s.project);
+    mendBalance(s);
+    mendInside(s.project);                                 // 2.0.3 теряла вставленное в другой составной
+}
+
+Loaded loadProject(const fs::path &file, bool mend) {
     Loaded r;
     std::error_code ec;
     if (!fs::is_regular_file(file, ec)) { r.error = Error::NotFound; return r; }
@@ -198,9 +236,7 @@ Loaded loadProject(const fs::path &file) {
     while (q.row()) r.state.steps.push_back(std::make_shared<const Step>(q.integer(0), q.text(1), q.integer(2), q.text(3)));
     if (q.rc()) { r.error = mapError(q.rc()); return r; }
     if (r.state.pos > r.state.steps.size()) { r.error = Error::Broken; return r; }
-    mendMark(r.state.project);
-    balanceToClips(r.state.project);
-    mendInside(r.state.project);                           // 2.0.3 теряла вставленное в другой составной
+    if (mend) mendOld(r.state);
     if (!r.state.steps.empty()) r.state.next = std::max(r.state.next, r.state.steps.back()->serial + 1);
     return r;
 }
@@ -243,12 +279,17 @@ Error writeProject(const fs::path &file, const State &s, const Meta &m) {
     return e;
 }
 
-static bool laneBalance(const fs::path &file) {
+// Дорожки в файле ещё старые: баланс не у кусков или нет дорожки вотермарки. При открытии это поправлено, и одной разницы мало
+static bool oldLanes(const fs::path &file, const State &s) {
     Db db;
     if (db.open(file, SQLITE_OPEN_READWRITE) != Error::None || !hasTable(db, Kind::Track)) return false;
     Statement q(db, std::string("SELECT data FROM ") + kindName(Kind::Track));
-    for (Json j; q.row();) if (Json::parse(q.text(0), j) && j["balance"].toDouble() != 0) return true;
-    return false;
+    bool mark = false;
+    for (Json j; q.row();) if (Json::parse(q.text(0), j)) {
+        if (j["balance"].toDouble() != 0) return true;
+        mark = mark || Id::parse(j["id"].toString()) == kMarkTrack;
+    }
+    return !mark && s.project.get<Track>(kMarkTrack);
 }
 
 Error updateProject(const fs::path &file, const State &before, const Id &markBefore, const State &s, const Meta &m) {
@@ -256,8 +297,7 @@ Error updateProject(const fs::path &file, const State &before, const Id &markBef
     const Error seen = readMeta(file, old);
     if (seen == Error::Busy) return seen;
     if (seen != Error::None || old.mark != markBefore || old.project != m.project) return writeProject(file, s, m);
-    // В файле ещё баланс дорожек: при открытии он перешёл кускам, и одной разницы мало — пишется всё
-    if (laneBalance(file)) return writeProject(file, s, m);
+    if (oldLanes(file, s)) return writeProject(file, s, m);
     Db db;
     if (const Error e = db.open(file, SQLITE_OPEN_READWRITE); e != Error::None) return e;
     int rc = db.exec(kPragmas);

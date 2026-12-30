@@ -183,7 +183,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(markOf(now()).text == "@laserbik" && tab.mark()->text()->hasFocus());
     emit tab.mark()->text()->editingFinished();
     CHECK(markOf(now()).text == "@laserbik" && title() == "Вотермарка: текст");
-    CHECK(until([&] { return w.hintBar()->shown().startsWith("Тяните знак"); }));      // после сообщения об отмене
+    CHECK(until([&] { return w.hintBar()->shown().startsWith("Тяните вотермарку"); }));      // после сообщения об отмене
     QTest::qWait(60);
     const auto markBox = [&] { const auto m = letters::markAt(now(), markOf(now()), pl.place(), pl.end(), *letters::systemFonts()); return m ? letters::captionBox(*m, now().settings()->width, now().settings()->height, *letters::systemFonts()) : FrameBox(); };
     FrameBox m = markBox();

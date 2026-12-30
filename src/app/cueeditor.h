@@ -67,6 +67,8 @@ class CueEditor : public QWidget {
 public:
     CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bool original, QWidget *parent, bool video = false);     // video — на видео: без времени и персонажа
     core::Id id() const { return m_id; }
+    void writeTimes();
+    bool timesTouched() const;                             // время набрали, но не записали, и его можно разобрать
     void beginTime() { m_time[0]->setFocus(); m_time[0]->selectAll(); }
     void begin();                                              // фокус в поле, всё выделено
     // Время или текст изменились со стороны; открытое поле не трогается
@@ -100,7 +102,7 @@ protected:
 private:
     int side() const { return m_video ? 4 : kSide; }           // поле вокруг: на видео и таймлайне — поуже
     static constexpr int kSide = 8;
-    void writeTimes();
+
     QString shown(std::int64_t t) const;
     const core::Id m_id;
     const core::Grid m_grid;
@@ -111,5 +113,5 @@ private:
     Button *m_who;
     QString m_name;
     int m_tint = -1;
-    TextField *m_time[2];
+    TextField *m_time[2]{};
 };

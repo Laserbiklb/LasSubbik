@@ -96,6 +96,7 @@ void MainWindow::giveFonts() {
     };
     for (std::size_t i = 0; i < m_laterWords.size();) {
         const LaterWords l = m_laterWords[i];
+        if (!l.field && !(l.at == m_workspace->at())) { ++i; continue; }       // открыт другой составной: подождёт
         if (!l.field && here(l.font)) {                        // правку закрыли раньше: слова — в самой реплике
             if (!free(l.window) || videoText() || m_cues->editor()) { ++i; wait = true; continue; }       // печатают — подождёт
             m_laterWords.erase(m_laterWords.begin() + std::ptrdiff_t(i));
@@ -207,7 +208,7 @@ void MainWindow::openWordFonts(CueField *field) {
     };
     l.later = [this, f, text, from, to, w, cue](const QString &font) {
         std::erase_if(m_laterWords, [&](const LaterWords &x) { return x.field == f; });
-        m_laterWords.push_back({cue, font, f, text, from, to, *w});
+        m_laterWords.push_back({m_workspace->at(), cue, font, f, text, from, to, *w});
     };
     l.waits = [this, f, from, to](const QString &font) { return std::any_of(m_laterWords.begin(), m_laterWords.end(), [&](const LaterWords &x) { return x.field == f && x.from == from && x.to == to && x.font == font; }); };
     *w = new FontWindow(this, *m_fonts, std::move(l));

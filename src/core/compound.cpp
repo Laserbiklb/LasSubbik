@@ -277,6 +277,8 @@ Compounded compound(const Project &view, const Picked &picked, const std::string
         settleGroups(in);
         w = wholeOf(in);
     }
+    const auto split = [&](const auto &x) { if (const Bind b = bindFrom(x.bind); b && view.get<Mask>(b.mask) && all.contains(x.id) != all.contains(b.mask)) r.rides = true; };
+    view.each<Clip>(split); view.each<Cue>(split); view.each<Drawing>(split); view.each<Mask>(split);
     // Дорожка снаружи тихла под ту, с которой всё ушло
     view.each<Track>([&](const Track &t) {
         if (!t.duck.under || !tracks.contains(t.duck.under) || from.contains(t.id)) return;
@@ -482,6 +484,14 @@ Unpacked unpack(const Project &view, const Id &clip, const Names &names) {
             r.pieces.insert(z.id);
         }
     }
+    // Кто остался снаружи и ехал за маской из составного — едет снова
+    const auto again = [&](auto of) {
+        using X = decltype(of);
+        std::vector<X> put;
+        p.each<X>([&](const X &x) { if (r.pieces.contains(x.id)) return; X n = x; rebind(n.bind, ids); if (n.bind.dump() != x.bind.dump()) put.push_back(std::move(n)); });
+        for (X &x : put) p.put(std::move(x));
+    };
+    again(Clip()); again(Cue()); again(Drawing()); again(Mask());
     // Громкость и эффекты самого составного распаковать некуда
     r.lost = r.lost || o->volume != 1 || !o->levels.empty() || o->fadeIn || o->fadeOut || !o->sounds.empty() || o->off || !(o->place == PlaceUse()) || !(o->voice == VoiceUse()) || o->better;
     r.plain = o->size != 1 || o->turn || o->x || o->y || o->opacity != 1 || o->left || o->right || o->top || o->bottom || !o->effects.empty() || !o->look.isNull() || o->joinTo || !o->keys.empty();

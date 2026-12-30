@@ -806,7 +806,7 @@ void TimelinePanel::followMouse(double x) {
 }
 
 // Таймлайн уехал под стоящей мышью: под ней другое место
-void TimelinePanel::hoverAgain() { if (m_mouseLine >= 0 && m_grab == Grab::None) hover(m_mouseAt); }
+void TimelinePanel::hoverAgain() { if (m_mouseAt.x() >= 0 && m_grab == Grab::None) hover(m_mouseAt); }
 
 void TimelinePanel::hover(const QPointF &p) {
     m_mouseAt = p;
@@ -1398,12 +1398,19 @@ void TimelinePanel::groupMarked(bool on) {
     edit(std::move(p), on ? "step.group" : "step.ungroup");
 }
 
+// Звук выделенного: сами куски, звук выделенных видео и составные целиком
+std::vector<core::Id> TimelinePanel::soundsMarked() const {
+    const core::Picked open = core::prune(m_project, m_picked);
+    std::vector<core::Id> r = core::soundsOf(m_project, open, {});
+    for (const core::Id &id : open) if (const auto c = m_project.get<core::Clip>(id); c && core::isCompound(m_project, *c) && std::find(r.begin(), r.end(), id) == r.end()) r.push_back(id);
+    return r;
+}
+
 void TimelinePanel::muteMarked() {
     if (refuse && refuse()) return;
     core::Project p = m_project;
     std::vector<core::Clip> sounds;
-    for (const core::Id &id : core::prune(p, m_picked))
-        if (const auto c = p.get<core::Clip>(id)) if (const auto t = p.get<core::Track>(c->track); t && t->type == int(core::TrackType::Audio)) sounds.push_back(*c);
+    for (const core::Id &id : soundsMarked()) sounds.push_back(*p.get<core::Clip>(id));
     if (sounds.empty()) return;
     const bool off = !std::all_of(sounds.begin(), sounds.end(), [](const core::Clip &c) { return c.off; });
     for (core::Clip &c : sounds) { c.off = off; p.put(c); }
@@ -1772,7 +1779,7 @@ void TimelinePanel::release(QMouseEvent *e) {
         const Step step = m_level->step();
         core::Project p = m_level->now();
         bool changed = false;
-        p.each<core::Clip>([&](const core::Clip &c) { const auto o = m_project.get<core::Clip>(c.id); changed = changed || !o || o->volume != c.volume || o->levels != c.levels || o->fadeIn != c.fadeIn || o->fadeOut != c.fadeOut; });
+        p.each<core::Clip>([&](const core::Clip &c) { const auto o = m_project.get<core::Clip>(c.id); changed = changed || !o || o->volume != c.volume || o->levels != c.levels || o->fadeIn != c.fadeIn || o->fadeOut != c.fadeOut || o->joinLength != c.joinLength || !(o->joinTo == c.joinTo); });
         m_still = changed;
         dropLevel();
         if (!changed) return m_player->showLive(m_project, m_player->cursor());

@@ -68,6 +68,7 @@ void MainWindow::tryGuide(int chapter) {
     activateWindow();
     // Вкладка встаёт на место за один проход
     QTimer::singleShot(0, this, [this, c, chapter] {
+        motion::hush(this);
         QWidget *w = guideTarget(this, c.targets);
         if (!w && m_editing) {                                  // панель спрятана
             for (const Panel p : {Panel::Left, Panel::Right, Panel::Timeline}) setPanelVisible(p, true);

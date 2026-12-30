@@ -51,6 +51,9 @@ void MainWindow::makeFollow() {
     m_workspace->allow = [this](const core::Project &p) {
         if (!m_follow || !(m_workspace->at() == m_follow->at)) return true;
         const auto a = m_workspace->project().get<core::Mask>(m_follow->mask), b = p.get<core::Mask>(m_follow->mask);
+        // И не запирается: на запертую найденное не вставить
+        const auto lane = a ? m_workspace->project().get<core::Track>(a->track) : nullptr, then = a ? p.get<core::Track>(a->track) : nullptr;
+        if (lane && then && !lane->locked && then->locked) { m_messages->show(core::MessageKind::Info, tx("track.busy")); return false; }
         if (!a || a == b || (b && sameMask(*a, *b))) return true;
         m_messages->show(core::MessageKind::Info, tx("track.busy"));
         return false;
@@ -175,14 +178,14 @@ void MainWindow::checkObject() { if (m_object && m_object->mask && !m_workspace-
 
 void MainWindow::needFollow(std::shared_ptr<Follow> l, const QString &button) {
     l->was = m_workspace->project();
-    l->project = m_workspace->session().id();
+    l->project = m_workspace->session().opened();
     l->at = m_workspace->at();
     l->code = l->mask ? core::followCode(l->was, l->mask) : std::string("new");
     const bool form = l->how == CleanTab::Track::Form;
     if (form ? bool(formNet) : bool(dotNet)) return runFollow(l);
     Library::Wanted w{button, [this, l] {
         // Пока нейросеть скачивалась, всё могло измениться
-        if (!m_editing || !(m_workspace->session().id() == l->project) || !(m_workspace->at() == l->at) || (l->mask && core::followCode(m_workspace->project(), l->mask) != l->code) || (l->what != Follow::Object && m_follow)) return;
+        if (!m_editing || !(m_workspace->session().opened() == l->project) || !(m_workspace->at() == l->at) || (l->mask && core::followCode(m_workspace->project(), l->mask) != l->code) || (l->what != Follow::Object && m_follow)) return;
         runFollow(l);
     }};
     if (l->what == Follow::Object && l->mask) w.refused = [this] { m_messages->show(core::MessageKind::Info, tx("object.no.net")); };
@@ -279,9 +282,9 @@ void MainWindow::runFollow(std::shared_ptr<Follow> l) {
         followTick();
         showHint();
         if (m_preview) m_preview->unsetCursor();
-        if (!wanted || !m_workspace->hasProject() || !(m_workspace->session().id() == l->project)) return;
+        if (!wanted || !m_workspace->hasProject() || !(m_workspace->session().opened() == l->project)) return;
         m_voice->later([this, l, stopped] {
-            if (!m_workspace->hasProject() || !(m_workspace->session().id() == l->project)) return;
+            if (!m_workspace->hasProject() || !(m_workspace->session().opened() == l->project)) return;
             if (l->what == Follow::Way) followEnded(*l, stopped); else if (!stopped) formFound(*l);
         });
     };
@@ -323,14 +326,15 @@ void MainWindow::followEnded(const Follow &l, bool stopped) {
     const core::Id at = l.at, mask = l.mask;
     const auto again = [this, at, mask, back = l.back, id = l.project] {
         return MessageAction{tx("track.again"), [this, mask, back] { setTab(Tab::Clean); m_maskMain = mask; m_timeline->setPicked(m_timeline->unit(mask)); startFollow(back, false); },
-                             [this, at, mask, id] { return m_editing && !m_follow && m_workspace->hasProject() && m_workspace->session().id() == id && m_workspace->at() == at && m_workspace->project().get<core::Mask>(mask); }};
+                             [this, at, mask, id] { return m_editing && !m_follow && m_workspace->hasProject() && m_workspace->session().opened() == id && m_workspace->at() == at && m_workspace->project().get<core::Mask>(mask); }};
     };
     if (stale) return void(!l.found ? 0 : m_messages->show(K::Info, tx("track.changed"), {}, {again()}));
     if (l.broken && l.found < 2) return void(m_messages->show(K::Error, tx("track.failed"), tx("read.no.net.text"), {again()}));
     const auto nothing = [&] { if (!stopped) m_messages->show(K::Info, tx(form ? "track.empty" : "track.blank"), tx(form ? "track.empty.text" : "track.blank.text")); };
     if (l.found < 2) return nothing();
     const int n = form ? core::putForms(p, mask, l.forms, l.way.from) : core::putPath(p, mask, l.path, l.way.from, l.how == CleanTab::Track::Plane);
-    if (n < 1 || !putFollowed(l, mask, std::move(p), tx("step.track"))) return;
+    if (n < 1) return void(m_messages->show(K::Info, tx("track.changed"), {}, {again()}));
+    if (!putFollowed(l, mask, std::move(p), tx("step.track"))) return;
     m_maskMain = mask;
     const bool here = watchingMasks();
     if (here) m_timeline->setPicked(m_timeline->unit(mask));
@@ -345,7 +349,7 @@ void MainWindow::followEnded(const Follow &l, bool stopped) {
     const auto see = [this, where, mask] { setTab(Tab::Clean); m_maskMain = mask; m_timeline->setPicked(m_timeline->unit(mask)); m_player->go(where, false); };
     if (here) m_player->go(where, false);
     QList<MessageAction> show;
-    if (!here) show << MessageAction{tx("track.show"), see, [this, at, mask, id = l.project] { return m_editing && m_workspace->hasProject() && m_workspace->session().id() == id && m_workspace->at() == at && m_workspace->project().get<core::Mask>(mask); }};
+    if (!here) show << MessageAction{tx("track.show"), see, [this, at, mask, id = l.project] { return m_editing && m_workspace->hasProject() && m_workspace->session().opened() == id && m_workspace->at() == at && m_workspace->project().get<core::Mask>(mask); }};
     m_messages->show(K::Info, tx("track.lost").arg(mark(where)), tx("track.lost.text"), show);
 }
 

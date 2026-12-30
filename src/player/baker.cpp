@@ -21,18 +21,19 @@ Baker::~Baker() {
 }
 
 void Baker::setProject(const core::Project &p) {
+    auto old = std::make_shared<const std::vector<Part>>();        // тысячи строк освобождаются уже без замка
     {
         std::lock_guard g(m_lock);
         m_project = p;
         ++m_version;
-        m_parts.clear();                                   // прежние коды к новой версии не подходят
+        m_parts.swap(old);                                 // прежние коды к новой версии не подходят
         m_touched = engine::nowMs();
     }
     m_wake.notify_all();
 }
 
 void Baker::replan() {
-    { std::lock_guard g(m_lock); ++m_version; m_parts.clear(); m_touched = engine::nowMs(); }
+    { std::lock_guard g(m_lock); ++m_version; m_parts = std::make_shared<const std::vector<Part>>(); m_touched = engine::nowMs(); }
     m_wake.notify_all();
 }
 void Baker::reread(const std::set<std::string> &files) {
@@ -69,8 +70,9 @@ void Baker::slow(std::vector<core::Id> clips) {
 
 std::vector<std::string> Baker::codes(std::int64_t frame, int count) const {
     std::vector<std::string> r(static_cast<std::size_t>(count));
-    std::lock_guard g(m_lock);
-    for (const Part &p : m_parts)
+    std::shared_ptr<const std::vector<Part>> parts;
+    { std::lock_guard g(m_lock); parts = m_parts; }
+    for (const Part &p : *parts)
         for (std::int64_t f = std::max(frame, p.from), end = std::min(frame + count, p.from + std::int64_t(p.codes.size())); f < end; ++f) r[std::size_t(f - frame)] = p.codes[std::size_t(f - p.from)];
     return r;
 }
@@ -125,21 +127,24 @@ void Baker::plan() {
     }
     std::lock_guard g(m_lock);
     if (m_version != version) return;
-    m_parts = std::move(parts);
+    m_parts = std::make_shared<const std::vector<Part>>(std::move(parts));
     m_planned = version;
 }
 
 std::vector<Baker::Task> Baker::todo() {
-    std::lock_guard g(m_lock);
-    const core::Grid grid(m_project);
-    const auto size = m_project.settings();
+    core::Project project;
+    std::shared_ptr<const std::vector<Part>> parts;
+    std::int64_t cursor;
+    { std::lock_guard g(m_lock); project = m_project; parts = m_parts; cursor = m_cursor; }       // дальше без замка: его ждут окно и просмотр
+    const core::Grid grid(project);
+    const auto size = project.settings();
     // Пока не знаем, как сожмётся, считаем по 2 байта на точку
     const std::uint64_t one = m_bank.count() ? std::max<std::uint64_t>(1, m_bank.size() / m_bank.count()) : std::uint64_t(size->width) * std::uint64_t(size->height) * 2;
     m_limit = std::int64_t(m_bank.limit() / one * 8 / 10);
     std::vector<Task> r;
     std::int64_t place = 0;
-    const std::int64_t from = std::max<std::int64_t>(0, grid.frame(m_cursor)), end = grid.frame(m_cursor + kAhead * kFlicks);
-    for (const Part &p : m_parts) {
+    const std::int64_t from = std::max<std::int64_t>(0, grid.frame(cursor)), end = grid.frame(cursor + kAhead * kFlicks);
+    for (const Part &p : *parts) {
         const std::vector<char> has = m_bank.which(p.codes);
         for (std::int64_t f = std::max(from, p.from); f < std::min(end, p.from + std::int64_t(p.codes.size())) && place < m_limit; ++f) {
             const std::size_t i = std::size_t(f - p.from);
@@ -158,9 +163,12 @@ std::vector<Baker::Task> Baker::todo() {
 void Baker::paintSpans() {
     std::vector<Span> now;
     {
-        std::lock_guard g(m_lock);
-        const core::Grid grid(m_project);
-        for (const Part &p : m_parts) {
+        core::Project project;
+        std::shared_ptr<const std::vector<Part>> parts;
+        int version;
+        { std::lock_guard g(m_lock); project = m_project; parts = m_parts; version = m_version; }
+        const core::Grid grid(project);
+        for (const Part &p : *parts) {
             const std::vector<char> has = m_bank.which(p.codes);
             for (std::size_t i = 0; i < has.size();) {
                 std::size_t k = i;
@@ -169,7 +177,8 @@ void Baker::paintSpans() {
                 i = k;
             }
         }
-        if (now == m_spans) return;
+        std::lock_guard g(m_lock);
+        if (version != m_version || now == m_spans) return;
         m_spans = std::move(now);
     }
     if (m_changed) m_changed();
@@ -258,7 +267,7 @@ void Baker::run(std::stop_token stop) {
             const auto news = [&] { return m_version != m_planned || (m_newSlow && !m_playing); };      // пока идёт — не мешать: готовить всё равно начнём на паузе
             const double wait = full || m_tight || *m_held > 0 ? 500 : std::clamp(m_touched + kCalm - engine::nowMs(), 1., 500.);
             m_wake.wait_for(g, stop, std::chrono::milliseconds(int(wait)), news);
-            replan = news() || (m_age != m_bank.age() && m_parts.empty());   // или склад прочитан после открытия
+            replan = news() || (m_age != m_bank.age() && m_parts->empty());   // или склад прочитан после открытия
         }
         if (stop.stop_requested()) break;
         if (m_bank.loading()) continue;

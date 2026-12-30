@@ -43,7 +43,8 @@ private:
 struct Compounded {
     Project project;                                       // пустой clip — сворачивать нечего
     Id clip;
-    std::vector<std::pair<std::string, std::string>> parted;       // дорожка больше не тихнет под эту: они теперь в разных местах
+    std::vector<std::pair<std::string, std::string>> parted;       bool rides = false;      // «Ехать за маской» разорвано: маска и то, что едет, теперь в разных местах
+    // parted: дорожка больше не тихнет под эту: они теперь в разных местах
 };
 // Alt+G. name — «Составной»: номер добавится сам
 Compounded compound(const Project &view, const Picked &picked, const std::string &name, const Names &names = {});

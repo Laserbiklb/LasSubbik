@@ -34,6 +34,7 @@ void Session::create() {
     m_file.clear();
     m_lock.reset();
     m_meta = {};
+    m_opened = Id::make();
     m_meta.project = Id::make();
     m_meta.app = m_app;
     m_saved = State();
@@ -63,6 +64,7 @@ Error Session::open(const fs::path &file, Loaded l, bool force, std::string &own
     if (e != Error::None) m_lock.reset();
     m_readOnly = e != Error::None;            // чужой замок или папка только для чтения
     m_file = file;
+    m_opened = Id::make();
     m_meta = l.meta;
     m_meta.app = m_app;
     m_saved = l.state;
@@ -86,6 +88,7 @@ Error Session::openRecovered(const Pending &p, Recovered r, std::string &owner) 
         m_readOnly = false;
     }
     m_file = there ? p.project : fs::path();  // файла больше нет — сохранение спросит место
+    m_opened = Id::make();
     m_meta = r.meta;
     m_meta.app = m_app;
     m_saved = State();

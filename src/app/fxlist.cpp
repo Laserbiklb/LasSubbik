@@ -255,7 +255,7 @@ void ProCue::figure(QHBoxLayout *h, const QString &name, const std::string &row,
     auto *f = new NumberField(name, 0, row == "wear" ? 1 : l.min, l.max, 1);      // ноль убрал бы потёртость из списка: для этого есть глазик
     f->setUnit(unit);
     f->setFixedSize(50, 28);
-    { core::CueStyle usual; f->setUsual(core::strokeOfName(row) >= 0 ? 4 : at(usual)); }
+    { core::CueStyle usual; f->setUsual(core::strokeOfName(row) >= 0 ? 4 : row == "wear" ? 35 : at(usual)); }
     f->onChange = [this, f, name, title, at](double x) { edit(title, [&](core::Project &p) { restyle(p, [&](core::CueStyle &s) { at(s) = x; }); }, f->held() ? QStringLiteral("number %1 ").arg(f->held()) + name : QString()); };
     m_fill.push_back([this, f, at] { core::CueStyle s = style(); f->setQuiet(at(s)); });
     h->addWidget(f);

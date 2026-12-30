@@ -59,6 +59,9 @@ bool usePreset(Project &p, const std::vector<Id> &ids, PresetKind kind, const Js
             std::erase_if(n.effects, [&](const Effect &e) { return e.type == EffectType::Cube && !p.get<Media>(Id::parse(e.file)); });
             now = std::make_shared<const Clip>(std::move(n));
         }
+        // Точки прежних настроек вели бы новые: чужой эффект по чужим числам, место — мимо вставленного
+        if (kind == PresetKind::Video || kind == PresetKind::Picture) { Clip n = static_cast<const Clip &>(*now); n.keys = {}; now = std::make_shared<const Clip>(std::move(n)); }
+        if (kind == PresetKind::Text) { Cue n = static_cast<const Cue &>(*now); n.keys = {}; now = std::make_shared<const Cue>(std::move(n)); }
         if (now->json().dump() == was->json().dump()) continue;
         if (now->kind() == Kind::Clip) {                   // нарастание и затухание не длиннее самого куска
             Clip n = static_cast<const Clip &>(*now);

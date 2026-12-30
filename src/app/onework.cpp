@@ -68,8 +68,8 @@ void MainWindow::applyOne(const core::Clip &was, const core::Media &media, const
     const QString name = tx("step.one").arg(oneName(step.type));
     s.text = {name, tx("one.note"), tx("one.stop.ask"), tx("one.stop.text"), tx("one.busy"), tx("fit.busy.text"), {}};
     s.work = [made, was, media, step, store = m_player->edits()](TaskControl &c) { *made = sound::makeEdit(media, was, step, *store, c.stop(), [&c](double v) { c.part(v); }); };
-    s.done = [this, made, was, name, at = m_workspace->at(), id = m_workspace->session().id()](bool stopped) {
-        if (stopped || !(m_workspace->session().id() == id)) return;
+    s.done = [this, made, was, name, at = m_workspace->at(), id = m_workspace->session().opened()](bool stopped) {
+        if (stopped || !(m_workspace->session().opened() == id)) return;
         if (made->result != sound::EditMade::Result::Done) return sayOne(made->result, made->step.type);
         m_voice->later([this, made, was, name, at] {
             core::Project p = viewAt(at);

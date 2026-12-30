@@ -640,7 +640,7 @@ void MainWindow::makeCommands() {
     c.add("range.clear", tx("range.clear"), {"Ctrl+Shift+X"}, [this] { m_timeline->clearRange(); }).enabled = [this] { return m_editing && core::hasRange(m_workspace->project()); };
     c.add("autokey", tx("tool.autokey"), {"R"}, [this] { setEach(!m_autokey); }).enabled = [this, pointed] { return m_autokey || pointed(); };
     c.add("key.add", tx("points.here"), {}, [this] { keyHere(); }).enabled = pointed;
-    c.add("clip.mute", tx("clip.mute"), {}, [this] { m_timeline->muteMarked(); }).enabled = [this, marked] { if (!marked()) return false; for (const core::Id &id : m_timeline->picked()) if (m_workspace->project().get<core::Clip>(id)) return true; return false; };
+    c.add("clip.mute", tx("clip.mute"), {}, [this] { m_timeline->muteMarked(); }).enabled = [this, marked] { return marked() && !m_timeline->soundsMarked().empty(); };
     c.map().load(settingsfile::keysFrom(m_settings.value("shortcuts").toObject()));
     c.apply();
     c.onKeys = [this] {
@@ -843,7 +843,6 @@ void MainWindow::setTab(Tab t) {
     m_timeline->heads()->setPlain(t == Tab::Sound);
     showVoice();
     if (m_take) stopTake();
-    showDecor();
     showClean();
     showPro();
     if (t == Tab::Subs && m_look) m_look->timeMoved();          // пока смотрели другое, время ушло
@@ -1418,8 +1417,8 @@ void MainWindow::makeWorkspace(const QString &folder) {
     });
     // Само начинается, только если проект тот же и ничего другого не идёт
     m_library->mayStart = [this] {
-        return [this, id = m_workspace->session().id(), state = m_workspace->session().doc.state().id()] {
-            return m_workspace->session().id() == id && m_workspace->session().doc.state().id() == state && !QApplication::activeModalWidget()
+        return [this, id = m_workspace->session().opened(), state = m_workspace->session().doc.state().id()] {
+            return m_workspace->session().opened() == id && m_workspace->session().doc.state().id() == state && !QApplication::activeModalWidget()
                 && !m_tasks->list().any(core::TaskGroup::Hand) && !m_tasks->list().any(core::TaskGroup::Render);
         };
     };
@@ -1448,7 +1447,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
         if (quiet.isEmpty() && helped.isEmpty()) m_hint->flash(tx("loud.done"));
     };
     m_fit->failed = [this](const QString &name) { m_messages->show(core::MessageKind::Error, tx("loud.failed").arg(name)); };
-    connect(m_workspace, &Workspace::changed, m_fit, [this] { m_fit->look(m_workspace->whole(), m_workspace->session().id()); });
+    connect(m_workspace, &Workspace::changed, m_fit, [this] { m_fit->look(m_workspace->whole(), m_workspace->session().opened()); });
     makeFonts();
     makeRender();
     m_library->begin();
@@ -1625,7 +1624,7 @@ void MainWindow::showWorks() {
 void MainWindow::projectChanged() {
     Workspace &w = *m_workspace;
     keepFonts();
-    if (m_translateChat) { if (w.hasProject() && w.session().id() == m_chatProject) m_translateChat->look(); else m_translateChat->close(); }
+    if (m_translateChat) { if (w.hasProject() && w.session().opened() == m_chatProject) m_translateChat->look(); else m_translateChat->close(); }
     checkBurned();
     placeData();
     if (const std::string id = w.hasProject() ? w.session().id().text() : std::string(); m_library && id != m_shownProject) {
@@ -1645,12 +1644,12 @@ void MainWindow::projectChanged() {
     // Папку кэша ещё не выбирали, а класть в неё уже есть что
     if (m_library && m_library->serviceFolder().empty() && w.hasProject() && w.project().table(core::Kind::Media).size()) m_library->refresh();
     // Открыт составной клип — для таймлайна и просмотра это другой проект
-    const core::Id shown = w.at() ? w.at() : w.hasProject() ? w.session().id() : core::Id{};
+    const core::Id shown = w.at() ? w.at() : w.hasProject() ? w.session().opened() : core::Id{};
     // Отменили само сворачивание, пока смотрели внутрь: снова весь ролик, и на том же месте
-    const bool out = m_viewed.second && !w.at() && w.hasProject() && m_viewed.first == w.session().id();
+    const bool out = m_viewed.second && !w.at() && w.hasProject() && m_viewed.first == w.session().opened();
     const auto was = m_compPlaces.find({});
     const auto back = out && was != m_compPlaces.end() ? std::optional(was->second) : std::nullopt;
-    m_viewed = {w.hasProject() ? w.session().id() : core::Id{}, w.at()};
+    m_viewed = {w.hasProject() ? w.session().opened() : core::Id{}, w.at()};
     showCompounds();
     m_timeline->setProject(w.project(), shown);      // раньше просмотра: курсору нужен новый конец
     if (m_viewBack && w.hasProject()) m_timeline->setView(*std::exchange(m_viewBack, {}));
@@ -1673,7 +1672,6 @@ void MainWindow::projectChanged() {
     m_markPress.reset();
     m_mask.reset();
     m_stroke.reset();
-    showDecor();
     showClean();
     showPro();
     showWorks();
@@ -2054,9 +2052,9 @@ void MainWindow::importFiles(const QStringList &files, std::optional<core::DropA
             if (!fileimport::saveLayers(p, place)) p.fail = media::Fail::Broken;
             else if (saved) core::markDataFolder(place, id);
         }
-    }, [this, got, at, id, files, place, subs] {
+    }, [this, got, at, id = m_workspace->session().opened(), files, place, subs] {
         --m_importing;
-        if (m_workspace->session().id() != id) return;           // пока читали, открыли другой проект
+        if (m_workspace->session().opened() != id) return;           // пока читали, открыли другой проект
         if (m_workspace->session().dataFolder() != place && std::any_of(got->begin(), got->end(), [](const auto &p) { return !p.layers.empty(); })) return importFiles(files, at);   // сохранили, и папка переехала
         std::vector<core::NewFile> good;
         std::vector<const fileimport::Probed *> bad;

@@ -228,6 +228,7 @@ public:
     void collect();
     QSet<QString> m_unpacking;                 // эти архивы уже распаковываются
     void openArchive(const QString &zip);
+    void openCalm(const QString &file);
     void lookForLost(bool opening, std::function<void()> after = {});            // нет всех на месте — окно со списком
     CollectWindow *collectWindow() const { return m_collect; }
     MissingWindow *missingWindow() const { return m_missing; }
@@ -555,6 +556,7 @@ private:
     std::map<std::string, double> m_shapes;   // ширина на высоту картинки файла; 0 — ещё читается
     struct FramePress { QPointF px; core::GripHit hit; bool click = false; std::unique_ptr<core::PlaceDrag> drag; };   // click — нажали внутри уже выбранного
     std::optional<FramePress> m_press;
+    bool m_gripping = false;                                   // выделение меняет щелчок по видео, а не таймлайн
     core::Id m_gripOf;                                         // картинка, сцепленная с видео: рамка у того, что взяли
     // Надпись на видео, captionwork.cpp
     struct CaptionPress { QPointF px; core::Id id; letters::CaptionHit hit; bool shift = false; std::unique_ptr<letters::CaptionDrag> drag; std::unique_ptr<letters::PictureDrag> shape{}; };      // shape — лист картинки
@@ -964,7 +966,7 @@ private:
     std::uint64_t m_shotsOf = 0;
     // Шрифт качается, а нажали «Применить»: ляжет на те же надписи или слова сам
     struct Later { core::FontLater what; core::Id at; QPointer<FontWindow> window; };
-    struct LaterWords { core::Id cue; QString font; QPointer<CueField> field; QString text; int from = 0, to = 0; QPointer<FontWindow> window; };
+    struct LaterWords { core::Id at, cue; QString font; QPointer<CueField> field; QString text; int from = 0, to = 0; QPointer<FontWindow> window; };
     std::vector<Later> m_later;
     std::vector<LaterWords> m_laterWords;
     QTimer m_laterTimer;

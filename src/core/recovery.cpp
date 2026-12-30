@@ -1,4 +1,6 @@
 #include "recovery.h"
+#include <cstdlib>
+#include <tuple>
 #include <algorithm>
 #include <climits>
 #include <array>
@@ -394,6 +396,14 @@ bool findPendingFor(const fs::path &data, const fs::path &project, Pending &out)
     return true;
 }
 
+// Журнал писала версия до 2.0.4: её действия — со старыми дорожками, поправить можно только всё сразу
+static bool before204(const std::string &app) {
+    long v[3]{};
+    const char *at = app.c_str();
+    for (long &x : v) { char *end = nullptr; x = std::strtol(at, &end, 10); if (end == at) return false; at = *end == '.' ? end + 1 : end; }
+    return std::tuple(v[0], v[1], v[2]) < std::tuple(2L, 0L, 4L);
+}
+
 Recovered recover(const Pending &p, int limit) {
     Recovered r;
     std::string text;
@@ -403,7 +413,7 @@ Recovered recover(const Pending &p, int limit) {
     std::string mark = h.marks.front().first;
     std::error_code ec;
     if (!p.project.empty() && fs::exists(p.project, ec)) {
-        static_cast<Loaded &>(r) = loadProject(p.project);
+        static_cast<Loaded &>(r) = loadProject(p.project, !before204(p.app));
         if (r.error != Error::None && !h.full) return r;
         if (r.error == Error::None) mark = r.meta.mark.text();
         r.error = Error::None;
@@ -429,6 +439,7 @@ Recovered recover(const Pending &p, int limit) {
         } else if (!goToId(r.state, j["go"].toInt()))
             break;  // дальше действия опираются на то, чего нет: берём, что успели
     }
+    if (before204(p.app)) mendOld(r.state);
     Document whole(limit);
     whole.reset(std::move(r.state));
     r.state = whole.state();

@@ -435,6 +435,20 @@ void CueEditor::setWho(const QString &name, int color) {
 }
 
 // Enter в поле времени: оба значения сразу. «+» и «−» — от нынешнего
+// Время набрали и ушли без Enter: разобрать его можно — значит, записать
+bool CueEditor::timesTouched() const {
+    bool any = false;
+    for (const TextField *f : m_time) {
+        if (!f || !f->isModified()) continue;
+        QString s = f->text().trimmed();
+        static const QRegularExpression number(QStringLiteral("^[+\\-−]?\\d+$"));
+        if (m_frames && number.match(s).hasMatch()) s += QLatin1Char('k');
+        if (!core::parseTime(s.toStdString())) return false;
+        any = true;
+    }
+    return any;
+}
+
 void CueEditor::writeTimes() {
     std::int64_t to[2] = {m_start, m_end};
     for (int i = 0; i < 2; ++i) {

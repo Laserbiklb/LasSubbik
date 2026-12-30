@@ -239,6 +239,44 @@ static void file() {
         CHECK(b.error == Error::None && same(b.state.project, after.project) && side(b.state.project, two.id) == -40 && b.state.project.get<Clip>(one.id)->sounds.empty());
         std::error_code gone; fs::remove(old, gone);
     }
+    {   // Отмена в проекте из 2.0.3: баланс остаётся у кусков, а дорожке не возвращается
+        const fs::path old = dir / "undo.lsub";
+        State z;
+        Track lane; lane.id = Id::make(); lane.type = int(TrackType::Audio); lane.balance = 50; z.project.put(lane);
+        Clip one; one.id = Id::make(); one.track = lane.id; one.length = kFlicks; z.project.put(one);
+        Document w;
+        w.reset(z);
+        { Project q = w.project(); Clip c = one; c.volume = .5; q.put(c); w.commit(q, "Громкость", 1); }
+        { Project q = w.project(); Track t = lane; t.volume = .25; q.put(t); w.commit(q, "Дорожка", 2); }
+        CHECK(writeProject(old, w.state(), m) == Error::None);
+        Loaded a = loadProject(old);
+        Document e;
+        e.reset(a.state);
+        const auto fine = [&](double volume, double whole) {
+            const auto c = e.project().get<Clip>(one.id);
+            const auto t = e.project().get<Track>(lane.id);
+            return c && t && c->volume == volume && t->volume == whole && t->balance == 0 && c->sounds.size() == 1 && c->sounds[0].type == SoundFx::Balance && c->sounds[0].v[0] == 50;
+        };
+        CHECK(fine(.5, .25));
+        CHECK(e.undo() && fine(.5, 1) && e.undo() && fine(1, 1) && e.redo() && e.redo() && fine(.5, .25));
+        std::error_code gone; fs::remove(old, gone);
+    }
+    {   // Дорожка вотермарки, появившаяся при открытии, записывается: порядок дорожек остаётся за человеком
+        const fs::path old = dir / "mark.lsub";
+        State z;
+        ProjectSettings s = *z.project.settings(); Json mark{Json::Object()}; mark.set("on", true); mark.set("text", "я"); s.mark = mark; z.project.put(s);
+        Track subs; subs.id = Id::make(); subs.type = int(TrackType::Subs); subs.order = 5; z.project.put(subs);
+        CHECK(writeProject(old, z, m) == Error::None);
+        const Loaded a = loadProject(old);
+        CHECK(a.state.project.get<Track>(kMarkTrack) && a.state.project.get<Track>(kMarkTrack)->order < 5);
+        State after = a.state;
+        subs.order = -100; after.project.put(subs);
+        Meta next = m; next.mark = Id::make();
+        CHECK(updateProject(old, a.state, m.mark, after, next) == Error::None);
+        const Loaded b = loadProject(old);
+        CHECK(b.state.project.get<Track>(kMarkTrack) && b.state.project.get<Track>(kMarkTrack)->order > b.state.project.get<Track>(subs.id)->order);
+        std::error_code gone; fs::remove(old, gone);
+    }
     // Чужая метка — в файл пишется всё
     Meta n = m;
     n.mark = Id::make();
@@ -387,6 +425,19 @@ static void session() {
         CHECK(findPending(data).empty());
     }
 #endif
+    {   // «Сохранить как…»: номер проекта новый, а документ на экране тот же — готовое распознавание встанет в него
+        Session s(dir / "data9", "2.0.0", 1000, l.post());
+        s.create();
+        const Id doc = s.opened();
+        action(s.doc, r); while (!s.dirty()) action(s.doc, r);
+        CHECK(save(l, s, dir / "раз.lsub") == Error::None);
+        const Id first = s.id();
+        CHECK(s.opened() == doc && save(l, s, dir / "два.lsub") == Error::None && s.opened() == doc && s.id() != first);
+        s.close();
+        s.create();
+        CHECK(s.opened() != doc);
+        s.close();
+    }
     {   // И в папку данных нельзя: сообщение, потом «снова пишется»
         const fs::path no = dir / "нельзя";
         writeFile(no, "файл вместо папки");

@@ -459,6 +459,7 @@ void MainWindow::cleanPiece(std::size_t i, core::Span at) {
 }
 
 struct MainWindow::BetterTask {
+    std::size_t ready = 0;                         // сколько первых клипов уже готово: сбой их не отнимает
     core::Id project, at;
     struct One { core::Clip was, now; core::Media media; core::BetterUse use; bool clean = false; };
     std::vector<One> all;
@@ -475,7 +476,7 @@ void MainWindow::applyBetter() {
     if (s.saving()) { m_workspace->whenIdle([this, b] { if (m_bettering == b) applyBetter(); }); return; }
     for (std::size_t i = 0; i < b->all.size(); ++i) if (const auto u = m_betterWindow->useOf(i); u.cleaner == core::Cleaner::Strong && u.found.speech && wantsClean(u) && hasCleaner(u.cleaner) && offerCuda([this] { applyBetter(); })) return;
     auto t = std::make_shared<BetterTask>();
-    t->project = s.id();
+    t->project = s.opened();
     t->at = m_workspace->at();
     bool heavy = false;
     for (std::size_t i = 0; i < b->all.size(); ++i) {
@@ -530,6 +531,7 @@ void MainWindow::applyBetter() {
                 // Громкость — по тому звуку, который вышел: без шума, гула и щелчков голос громкий по-другому
                 if (o.now.edits != o.was.edits) if (const auto s = sampleOf(o.media, o.now, core::heardOf(o.now), c.stop()); !s.empty()) sound::settleGain(o.use, s);
                 done += mine;
+                ++t->ready;
             }
         } catch (const std::exception &e) { t->trouble = QString::fromUtf8(e.what()); t->result = sound::Baked::Failed; }
     };
@@ -537,8 +539,8 @@ void MainWindow::applyBetter() {
         t->hold.reset();
         m_betterTask.reset();
         m_sound->setBettering(-1);
-        if (stopped || !(m_workspace->session().id() == t->project)) return;
-        m_voice->later([this, t] { if (m_workspace->session().id() == t->project) betterDone(*t); });
+        if (stopped || !(m_workspace->session().opened() == t->project)) return;
+        m_voice->later([this, t] { if (m_workspace->session().opened() == t->project) betterDone(*t); });
     };
     auto *tick = new QTimer(this);                             // «Чищу голос… 38 %» на самой кнопке
     connect(tick, &QTimer::timeout, this, [this, tick, part, w = std::weak_ptr<BetterTask>(t)] { if (w.expired() || !m_betterTask.lock()) return tick->deleteLater(); m_sound->setBettering(*part); });
@@ -548,10 +550,14 @@ void MainWindow::applyBetter() {
 
 void MainWindow::betterDone(BetterTask &t) {
     using K = core::MessageKind;
+    std::function<void()> trouble;
     if (t.result != sound::Baked::Done) {
         if (t.result == sound::Baked::Stopped) return;
         core::warn("better.failed", {{"why", int(t.result)}});
-        return void(m_messages->show(K::Error, tx("better.failed"), t.result == sound::Baked::NoSource ? tx("split.gone") : t.result == sound::Baked::NoSpace ? tx("one.nospace") : QString()));
+        const QString text = t.result == sound::Baked::NoSource ? tx("split.gone") : t.result == sound::Baked::NoSpace ? tx("one.nospace") : QString();
+        trouble = [this, text, ready = t.ready, all = t.all.size()] { m_messages->show(K::Error, tx("better.failed"), (ready ? tx("made.some").arg(ready).arg(all) + QStringLiteral(" ") : QString()) + text); };
+        if (!t.ready) return trouble();
+        t.all.resize(t.ready);
     }
     // Проект сохранили в другое место: готовое — туда же
     if (const core::fs::path now = m_workspace->session().dataFolder(); !t.data.empty() && now != t.data) {
@@ -577,6 +583,7 @@ void MainWindow::betterDone(BetterTask &t) {
         ++placed;
     }
     if (placed && !editAt(t.at, std::move(p), tx("sound.better"))) return;
+    if (trouble) return trouble();
     if (placed < int(t.all.size())) m_messages->show(K::Info, tx("better.changed"), tx(placed ? "better.changed.some" : "better.changed.text"));
 }
 

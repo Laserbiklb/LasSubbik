@@ -179,8 +179,8 @@ void MainWindow::learnNoise(const core::Id &owner, int id, bool on) {
     const std::int64_t from = std::exchange(m_noiseFrom, -1), to = m_player->playing() ? m_player->place() : m_player->stopped();
     auto got = std::make_shared<std::shared_ptr<const core::NoiseProfile>>();
     report::background(this, [got, p = m_workspace->project(), owner, id, from, to, edits = m_player->edits(), speech = m_player->speech()] { if (from >= 0 && to > from) *got = sound::learnNoise(p, owner, id, from, to, {}, {edits, speech}); },
-                       [this, got, owner, id, at = m_workspace->at(), session = m_workspace->session().id()] {
-        if (!(m_workspace->session().id() == session)) return;
+                       [this, got, owner, id, at = m_workspace->at(), session = m_workspace->session().opened()] {
+        if (!(m_workspace->session().opened() == session)) return;
         if (!*got) { m_messages->show(core::MessageKind::Info, tx("fx.noise.short"), tx("fx.noise.short.text")); return; }
         m_voice->later([this, got, owner, id, at] {
             core::Project q = viewAt(at);

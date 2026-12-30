@@ -62,7 +62,7 @@ void MainWindow::findBurned() {
     m_burnSetup->look.cues = !core::hasCues(m_workspace->project());       // уже есть — вторая пачка не нужна
     m_burnBox.reset();
     m_burnPull.reset();
-    m_burnOf = {m_workspace->session().id(), m_workspace->at()};
+    m_burnOf = {m_workspace->session().opened(), m_workspace->at()};
     auto *w = new BurnWindow(this, m_settings, *m_burnSetup);
     w->setAttribute(Qt::WA_DeleteOnClose);
     w->onWhere = [this] { *m_burnSetup = m_burn->setup(); if (m_burnSetup->where == BurnSetup::Box) { if (m_player->playing()) m_player->pause(); m_burn->move(mapToGlobal(QPoint(width() - m_burn->width() - 8, 48))); }        // не заслоняет то, что обводят
@@ -94,7 +94,7 @@ void MainWindow::findBurned() {
 
 // Проект закрыли, открыли другой или зашли в составной клип — окно закрывается
 void MainWindow::checkBurned() {
-    if (m_burn && (!m_workspace->hasProject() || !(m_workspace->session().id() == m_burnOf.first) || !(m_workspace->at() == m_burnOf.second) || m_player->empty() || m_player->recording())) m_burn->close();
+    if (m_burn && (!m_workspace->hasProject() || !(m_workspace->session().opened() == m_burnOf.first) || !(m_workspace->at() == m_burnOf.second) || m_player->empty() || m_player->recording())) m_burn->close();
 }
 
 bool MainWindow::videoUnder(const core::Part &box) {
@@ -201,8 +201,8 @@ void MainWindow::startBurned(const core::Part &region, const core::BurnedLook &l
     const int model = m_library->find("pp-ocrv6");
     if (model < 0) return;
     // Пока нейросеть скачивалась, проект мог измениться: что искать, смотрится заново
-    m_library->need(tx("burn.need"), tx("read.need.note"), {model}, {tx("burn.run"), [this, region, look, model, of = std::pair{m_workspace->session().id(), m_workspace->at()}] {
-        if (!m_workspace->hasProject() || !(m_workspace->session().id() == of.first) || !(m_workspace->at() == of.second) || refuseBurned()) return;
+    m_library->need(tx("burn.need"), tx("read.need.note"), {model}, {tx("burn.run"), [this, region, look, model, of = std::pair{m_workspace->session().opened(), m_workspace->at()}] {
+        if (!m_workspace->hasProject() || !(m_workspace->session().opened() == of.first) || !(m_workspace->at() == of.second) || refuseBurned()) return;
         auto l = std::make_shared<Burning>();
         bool lost = false;
         l->was = burnedView(lost);
@@ -241,8 +241,8 @@ void MainWindow::startBurned(const core::Part &region, const core::BurnedLook &l
         };
         t.done = [this, l](bool stopped) {
             m_burning.reset();
-            if (!m_workspace->hasProject() || !(m_workspace->session().id() == l->project)) return;
-            m_voice->later([this, l, stopped] { if (m_workspace->hasProject() && m_workspace->session().id() == l->project) burnedFound(*l, stopped); });
+            if (!m_workspace->hasProject() || !(m_workspace->session().opened() == l->project)) return;
+            m_voice->later([this, l, stopped] { if (m_workspace->hasProject() && m_workspace->session().opened() == l->project) burnedFound(*l, stopped); });
         };
         m_tasks->start(std::move(t));
     }});
@@ -263,7 +263,7 @@ void MainWindow::burnedFound(const Burning &l, bool stopped) {
         core::PlacedBurned placed = core::placeBurned(now, keep, l.look, core::Names{.subs = tx("track.subs").toStdString(), .masks = tx("track.masks").toStdString()});
         if (!editAt(l.at, std::move(placed.project), tx("step.burned").arg(n))) return;
     }
-    const MessageAction again{tx("burn.again"), [this] { findBurned(); }, [this, id = l.project] { return m_editing && m_workspace->hasProject() && m_workspace->session().id() == id && !m_burning.lock(); }};
+    const MessageAction again{tx("burn.again"), [this] { findBurned(); }, [this, id = l.project] { return m_editing && m_workspace->hasProject() && m_workspace->session().opened() == id && !m_burning.lock(); }};
     const QString part = n ? tx("burn.part").arg(n) : QString();
     if (l.broken) tell(K::Error, tx("burn.failed"), n ? part : tx("read.no.net.text"), {again}, false, false, l.began);
     else if (stopped) tell(K::Info, tx("burn.stopped"), part, {}, false, false, l.began);

@@ -61,6 +61,7 @@ public:
     Sheet(QWidget *over, int ms, std::function<void(QPainter &, double)> draw) : QWidget(over), m_draw(std::move(draw)) {
         setObjectName(QStringLiteral("motionSheet"));
         setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_OpaquePaintEvent);               // под листом ничего не перерисовывается
         setGeometry(over->rect());
         show();
         raise();
@@ -176,6 +177,8 @@ void fadeAway(QWidget *w) {
     const double was = w->windowOpacity();
     run(w, 120, [w, was](double k) { if (k >= 1) { w->hide(); w->deleteLater(); } else w->setWindowOpacity(was * (1 - k)); });
 }
+
+void hush(QWidget *window) { for (QWidget *w : window->findChildren<QWidget *>(QStringLiteral("motionSheet"))) dropSheet(w->parentWidget()); }
 
 void arrive(QWidget *panel) {
     if (!on() || !panel->isVisible()) return;

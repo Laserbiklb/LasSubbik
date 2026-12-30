@@ -15,7 +15,8 @@ struct Meta {
 };
 
 struct Loaded { Error error = Error::None; Meta meta; State state; };
-Loaded loadProject(const fs::path &file);
+Loaded loadProject(const fs::path &file, bool mend = true);
+void mendOld(State &s);                       // проект из прежних версий: дорожка вотермарки, баланс у кусков; и в шагах отмены
 Error readMeta(const fs::path &file, Meta &meta);
 
 // Записать всё в новый файл (через временный рядом)

@@ -1,4 +1,5 @@
 #include "plugs.h"
+#include "cross.h"
 #include "files.h"
 #include <algorithm>
 #include <set>
@@ -47,8 +48,11 @@ void Plugs::want(const core::Project &p, std::int64_t place, std::int64_t to) {
     const auto s = p.settings();
     take(s->id, s->sounds, -1);
     p.each<core::Track>([&](const core::Track &t) { take(t.id, t.sounds, -1); });
-    p.each<core::Clip>([&](const core::Clip &c) {
-        if (c.sounds.empty()) return;
+    const auto wider = core::heardWider(p);                // в перекрёстном затухании кусок звучит и за своим краем
+    p.each<core::Clip>([&](const core::Clip &whole) {
+        if (whole.sounds.empty()) return;
+        const auto tail = wider.find(whole.id);
+        const core::Clip &c = tail == wider.end() ? whole : *tail->second;
         const std::int64_t end = c.start + c.length, away = to < c.start ? c.start - to : place >= end ? place - end + 1 : 0;
         // Готовому видео нужны только те, что сейчас зазвучат
         if (!m_offline || (place < end && away <= 10 * core::kFlicks && !c.off)) take(c.id, c.sounds, away);

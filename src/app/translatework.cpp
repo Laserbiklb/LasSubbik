@@ -80,8 +80,8 @@ void MainWindow::translateChat(bool gemini, const std::set<core::Id> &only) {
     auto *w = new ChatWindow(this, tx(gemini ? "trans.gemini" : "trans.gpt"), what, rules);
     w->setAttribute(Qt::WA_DeleteOnClose);
     const core::Id at = m_workspace->at();
-    m_chatProject = m_workspace->session().id();
-    w->view = [this, at] { return m_workspace->hasProject() && m_workspace->session().id() == m_chatProject ? viewAt(at) : core::Project(); };
+    m_chatProject = m_workspace->session().opened();
+    w->view = [this, at] { return m_workspace->hasProject() && m_workspace->session().opened() == m_chatProject ? viewAt(at) : core::Project(); };
     w->onSite = [this, gemini] { if (openUrl) openUrl(gemini ? QStringLiteral("https://gemini.google.com/app") : QStringLiteral("https://chatgpt.com/")); };
     w->onApply = [this, at](const std::vector<core::Translated> &all) {
         if (m_voice->refuse()) return -1;
@@ -99,7 +99,7 @@ std::shared_ptr<MainWindow::Translating> MainWindow::beginTranslate(const std::s
     if (!m_editing || m_translating.lock()) return nullptr;
     closeText();
     auto l = std::make_shared<Translating>();
-    l->project = m_workspace->session().id();
+    l->project = m_workspace->session().opened();
     l->at = m_workspace->at();
     l->what = chosenOf(m_workspace->project(), only);
     if (l->what.cues.empty()) return nullptr;
@@ -115,8 +115,8 @@ void MainWindow::runTranslate(const std::shared_ptr<Translating> &l, bool gpu, s
     t.work = std::move(work);
     t.done = [this, l](bool stopped) {
         m_translating.reset();
-        if (!(m_workspace->session().id() == l->project)) return;
-        m_voice->later([this, l, stopped] { if (m_workspace->session().id() == l->project) translatedBy(*l, stopped); });
+        if (!(m_workspace->session().opened() == l->project)) return;
+        m_voice->later([this, l, stopped] { if (m_workspace->session().opened() == l->project) translatedBy(*l, stopped); });
     };
     m_tasks->start(std::move(t));
 }
@@ -203,7 +203,7 @@ void MainWindow::translatedBy(const Translating &l, bool stopped) {
         std::set<core::Id> left;
         for (const auto &c : l.what.cues) left.insert(c.id);
         for (const auto &c : l.got) left.erase(c.id);
-        auto go = [this, left, id = l.project, at = l.at](bool) { if (m_workspace->session().id() == id && m_workspace->at() == at) translateHere(left); };
+        auto go = [this, left, id = l.project, at = l.at](bool) { if (m_workspace->session().opened() == id && m_workspace->at() == at) translateHere(left); };
         m_subsQuestion = new Question(this, tx("subs.lost.title").arg(name), tx(l.got.empty() ? "trans.lost.all" : "trans.lost.rest"), {{tx("cancel"), {}}, {tx("trans.lost.here"), std::move(go)}});
         m_subsQuestion->setAttribute(Qt::WA_DeleteOnClose);
         m_subsQuestion->ask();

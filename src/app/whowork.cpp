@@ -32,10 +32,10 @@ void MainWindow::nameVoices() {
 void MainWindow::startNaming() {
     if (!m_editing || m_naming.lock() || !canName()) return;
     core::Session &s = m_workspace->session();
-    if (s.saving()) { m_workspace->whenIdle([this, id = s.id()] { if (m_workspace->session().id() == id) startNaming(); }); return; }
+    if (s.saving()) { m_workspace->whenIdle([this, id = s.opened()] { if (m_workspace->session().opened() == id) startNaming(); }); return; }
     auto l = std::make_shared<Naming>();
     const core::Project &p = m_workspace->project();
-    l->project = s.id();
+    l->project = s.opened();
     l->at = m_workspace->at();
     l->clips = core::toHear(p, core::rangeOf(p)).clips;
     l->cues = core::readyCues(p);
@@ -55,8 +55,8 @@ void MainWindow::startNaming() {
     t.done = [this, l](bool stopped) {
         l->hold.reset();
         m_naming.reset();
-        if (stopped || l->got.stopped || !(m_workspace->session().id() == l->project)) return;
-        m_voice->later([this, l] { if (m_workspace->session().id() == l->project) voicesNamed(*l); });
+        if (stopped || l->got.stopped || !(m_workspace->session().opened() == l->project)) return;
+        m_voice->later([this, l] { if (m_workspace->session().opened() == l->project) voicesNamed(*l); });
     };
     m_tasks->start(std::move(t));
 }
@@ -64,7 +64,7 @@ void MainWindow::startNaming() {
 void MainWindow::voicesNamed(const Naming &l) {
     using K = core::MessageKind;
     const neuro::WhoHeard &h = l.got;
-    const MessageAction again{tx("who.again"), [this] { nameVoices(); }, [this, id = l.project] { return m_editing && m_workspace->session().id() == id && !m_naming.lock() && canName(); }};
+    const MessageAction again{tx("who.again"), [this] { nameVoices(); }, [this, id = l.project] { return m_editing && m_workspace->session().opened() == id && !m_naming.lock() && canName(); }};
     if (!h.trouble.empty()) {
         core::warn("who.failed");
         const bool lost = h.kind == neuro::Trouble::NoHelper, memory = h.kind == neuro::Trouble::Memory;

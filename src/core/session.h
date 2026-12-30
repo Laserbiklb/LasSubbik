@@ -16,6 +16,8 @@ public:
     const fs::path &file() const { return m_file; }
     std::string name() const { return toUtf8(m_file.stem()); }
     const Id &id() const { return m_meta.project; }
+    // Какой документ открыт: «Сохранить как…» меняет номер проекта, а документ на экране тот же — задачи сверяются с этим
+    const Id &opened() const { return m_opened; }
     bool readOnly() const { return m_readOnly; }
     bool dirty() const { return doc.state().id() != m_savedId; }
     bool empty() const { return m_file.empty() && doc.state().steps.empty() && !doc.project().hasContent(); }
@@ -49,6 +51,7 @@ private:
     Post m_post;
     fs::path m_file;
     Meta m_meta;
+    Id m_opened;
     State m_saved;                            // что лежит в .lsub
     std::int64_t m_savedId = 0, m_lastEdit = 0;
     bool m_readOnly = false, m_saving = false;

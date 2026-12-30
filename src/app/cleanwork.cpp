@@ -83,7 +83,8 @@ void MainWindow::makeClean() {
     });
     connect(m_player, &Player::moved, this, [this] {
         if (m_tab != Tab::Clean || (m_mask && m_mask->on) || previewFull() || m_player->showing()) return;
-        m_clean->setTime(m_player->place());
+        if (m_player->playing() && restPanel()) m_panelLate.start(70);
+        else { m_panelLate.stop(); m_clean->setTime(m_player->place()); }
         showGrips(m_workspace->project());
     });
     showClean();
@@ -701,7 +702,7 @@ void MainWindow::takeMaskColor(const QPointF &px) {
     s.time = m_player->place();
     s.width = w;
     s.height = h;
-    m_colorShot->ask(std::move(s), [this, masks, x, y, of = m_colorOf, id = m_workspace->session().id()](int width, int height, std::vector<std::uint32_t> dots) {
+    m_colorShot->ask(std::move(s), [this, masks, x, y, of = m_colorOf, id = m_workspace->session().opened()](int width, int height, std::vector<std::uint32_t> dots) {
         double sum[3]{};
         int n = 0;
         for (int j = -2; j <= 2; ++j) for (int i = -2; i <= 2; ++i) if (x + i >= 0 && y + j >= 0 && x + i < width && y + j < height) { const std::uint32_t c = dots[std::size_t(y + j) * width + x + i]; sum[0] += c >> 16 & 255; sum[1] += c >> 8 & 255; sum[2] += c & 255; ++n; }
@@ -709,7 +710,7 @@ void MainWindow::takeMaskColor(const QPointF &px) {
         QMetaObject::invokeMethod(this, [this, masks, color, of, id] {
             if (of != m_colorOf) return;
             m_colorShot->rest();                                    // видеопамять — тем, кто работает
-            if (!(m_workspace->session().id() == id)) return;
+            if (!(m_workspace->session().opened() == id)) return;
             if (color.isEmpty()) { m_messages->show(core::MessageKind::Info, tx("vfx.take.failed")); return; }
             m_voice->later([this, masks, color] { editMask("step.mask.color", [&](core::Project &q) { for (const core::Id &m : masks) core::changeMask(q, m, [&](core::MaskLook &l) { l.color = color.toStdString(); }); }); });
         }, Qt::QueuedConnection);

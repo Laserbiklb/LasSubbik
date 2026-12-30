@@ -395,6 +395,8 @@ void CueList::writeText() {
 
 void CueList::finish(bool write) {
     if (!m_editor || m_closing) return;
+    if (write && m_editor->timesTouched()) m_editor->writeTimes();
+    if (!m_editor || m_closing) return;            // список успел собраться заново
     m_closing = true;
     if (write) writeText();
     CueEditor *old = m_editor;

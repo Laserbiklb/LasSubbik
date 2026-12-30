@@ -56,13 +56,13 @@ static bool make(const QString &dir, const QString &args) {
 
 static void words() {
     using fileimport::dropText;
-    CHECK(dropText({"обзор.mp4", "обзор-2.mp4", "логотип.png"}) == "2 видео встанут в конец, картинка — на линию времени");
-    CHECK(dropText({"a.MOV"}) == "Видео встанет в конец" && dropText({"a.mp3"}) == "Звук встанет на линию времени");
-    CHECK(dropText({"a.png", "b.jpg", "c.wav"}) == "2 картинки и звук встанут на линию времени");
-    CHECK(dropText({"a.png", "b.wav", "c.xyz"}) == "Картинка, звук и файл встанут на линию времени");
+    CHECK(dropText({"обзор.mp4", "обзор-2.mp4", "логотип.png"}) == "2 видео встанут в конец, картинка — под курсор времени");
+    CHECK(dropText({"a.MOV"}) == "Видео встанет в конец" && dropText({"a.mp3"}) == "Звук встанет под курсор времени");
+    CHECK(dropText({"a.png", "b.jpg", "c.wav"}) == "2 картинки и звук встанут под курсор времени");
+    CHECK(dropText({"a.png", "b.wav", "c.xyz"}) == "Картинка, звук и файл встанут под курсор времени");
     QStringList many;
     for (int i = 0; i < 11; ++i) many << "x.png";
-    CHECK(dropText(many) == "11 картинок встанут на линию времени" && dropText({"a.srt"}) == "Субтитры встанут на линию времени" && dropText({"a.mp4", "a.srt"}) == "Видео встанет в конец, субтитры — на линию времени");
+    CHECK(dropText(many) == "11 картинок встанут под курсор времени" && dropText({"a.srt"}) == "Субтитры встанут под курсор времени" && dropText({"a.mp4", "a.srt"}) == "Видео встанет в конец, субтитры — под курсор времени");
     CHECK(fileimport::kindOf("С:/папка.mp4/файл") == fileimport::Kind::Other && fileimport::kindOf("x.LSUB") == fileimport::Kind::Project);
     CHECK(fileimport::filter().contains("*.srt") && fileimport::filter().startsWith("Видео, звук и картинки (*.mp4 "));
 }
@@ -123,7 +123,7 @@ static void adding(MainWindow &w, const QString &dir) {
     in.ignore();
     QApplication::sendEvent(&w, &in);
     DropCover *d = w.dropCover();
-    CHECK(in.isAccepted() && d->isVisible() && d->names()->isVisible() && d->text() == "2 видео встанут в конец, картинка — на линию времени");
+    CHECK(in.isAccepted() && d->isVisible() && d->names()->isVisible() && d->text() == "2 видео встанут в конец, картинка — под курсор времени");
     CHECK(d->geometry() == QRect(w.preview()->mapToGlobal(QPoint()), w.preview()->size()));
     save(*d, "drop_cover");
     save(*d->names(), "drop_names");
@@ -1460,7 +1460,7 @@ static void soundTab(MainWindow &w, Settings &) {
     settle();
     CHECK(now().get<core::Track>(track)->duck.under && a.control<NumberField>("Тише на") && a.control<NumberField>("Тише на")->text() == "12 дБ" && a.control<NumberField>("Скорость спада")->text() == "0,25 с");
     if (auto *f = a.control<NumberField>("Скорость возврата")) { f->setValue(1.5); settle(); } else CHECK(!"возврат");
-    CHECK(now().get<core::Track>(track)->duck.rise == 1500 && title() == "Настройки приглушения");
+    CHECK(now().get<core::Track>(track)->duck.rise == 1500 && title() == "Тише, когда говорят: настройки");
     a.openSection("trackFx", true);
     settle();
     CHECK(a.control<Button>("Добавить эффект") != nullptr);
@@ -1519,7 +1519,7 @@ static void soundTab(MainWindow &w, Settings &) {
     } else CHECK(false);
     if (auto *b = a.control<ComboBox>("Взять")) { CHECK(b->items().size() == 3 && b->shown() == "Левую половину"); } else CHECK(false);
     CHECK(now().get<core::Clip>(id)->channels == core::Channels::Left && title() == "Звук только в одном ухе");
-    if (auto *x = a.control<Button>("Выключить кусок")) { x->click(); settle(); }
+    if (auto *x = a.control<Button>("Выключить клип")) { x->click(); settle(); }
     CHECK(now().get<core::Clip>(id)->off);
     saveWhole(w, "звук_клип_выключен");
     settle();
@@ -1537,7 +1537,7 @@ static void soundTab(MainWindow &w, Settings &) {
         a.onPick({core::SoundPick::Clips, {id}, {}});
         settle();
         CHECK(!a.control<NumberField>("Громкость")->isEnabled() && !a.control<QAbstractButton>("Улучшить голос")->isEnabled() && a.right()->findChild<QWidget *>("lock"));
-        a.control<Button>("Выключить кусок")->click();
+        a.control<Button>("Выключить клип")->click();
         CHECK(!now().get<core::Clip>(id)->off && toasts(w).contains("Дорожка заперта"));
         saveWhole(w, "звук_заперта");
         w.commands().trigger("undo");
@@ -1552,7 +1552,7 @@ static void soundTab(MainWindow &w, Settings &) {
     CHECK(until([&] { return value("Весь ролик").startsWith("−"); }, 30000));
     saveWhole(w, "звук_выход");
     slide(a.output(), {180, 34}, {150, 34});
-    CHECK(now().settings()->volume < 1 && title() == "Громкость выхода" && !value("С начала").isEmpty() && value("Весь ролик").isEmpty());
+    CHECK(now().settings()->volume < 1 && title() == "Громкость всего ролика" && !value("С начала").isEmpty() && value("Весь ролик").isEmpty());
     while (doc.state().pos > steps) w.commands().trigger("undo");
     for (const char *key : {"duck", "trackFx", "fades", "channels"}) a.openSection(key, false);
     t.setPicked({});

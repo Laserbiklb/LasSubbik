@@ -63,13 +63,21 @@ void MainWindow::makePro() {
     m_pro->live_ = [this] { return m_player->place(); };
     m_panelLate.setSingleShot(true);
     connect(&m_panelLate, &QTimer::timeout, this, [this] {
-        if (m_tab != Tab::Decor || previewFull() || m_caption || (m_press && m_press->drag) || m_player->showing()) return;
+        if (previewFull() || m_caption || m_player->showing()) return;
+        if (m_tab == Tab::Subs && m_look) return m_look->timeMoved();
+        if (m_tab == Tab::Clean && m_clean && !(m_mask && m_mask->on)) return m_clean->setTime(m_player->place());
+        if (m_tab != Tab::Decor || (m_press && m_press->drag)) return;
         m_pro->setTime(m_player->place());
         showGrips(m_workspace->project());
     });
     connect(m_player, &Player::moved, this, [this] {
         if (previewFull() || m_player->showing()) return;      // показ правки рисует рамки сам, по новому проекту
-        if (m_tab == Tab::Subs && !m_caption) { if (m_look) m_look->timeMoved(); return showGrips(m_workspace->project()); }
+        if (m_tab == Tab::Subs && !m_caption) {
+            // Пока идёт, числам хватит 15 раз в секунду; рамка — на каждом кадре
+            if (m_player->playing() && restPanel()) m_panelLate.start(70);
+            else { m_panelLate.stop(); if (m_look) m_look->timeMoved(); }
+            return showGrips(m_workspace->project());
+        }
         if (m_tab != Tab::Decor || m_caption || (m_press && m_press->drag)) return;
         if (restPanel()) return m_panelLate.start(70);         // чаще не нужно, но последнее время панель узнает
         m_panelLate.stop();
@@ -195,8 +203,8 @@ core::FrameTools MainWindow::frameTools() {
 }
 
 void MainWindow::resizeFrame(int w, int h) {
-    knowShapes([this, w, h, id = m_workspace->session().id()] {
-        if (m_workspace->session().id() == id) m_workspace->editWhole(SettingsWindow::chosen(core::withFrame(m_workspace->whole(), w, h, frameTools()), true), tx("step.size"));
+    knowShapes([this, w, h, id = m_workspace->session().opened()] {
+        if (m_workspace->session().opened() == id) m_workspace->editWhole(SettingsWindow::chosen(core::withFrame(m_workspace->whole(), w, h, frameTools()), true), tx("step.size"));
     });
 }
 
@@ -291,7 +299,7 @@ void MainWindow::showGrips(const core::Project &p) {
         if (m_press && m_press->drag) { g->lineX = m_press->drag->lineX(); g->lineY = m_press->drag->lineY(); }
     }
     // Выделено несколько — рамки у всех, ручки у той, которую взяли последней
-    if (m_pro && m_tab == Tab::Decor && !previewFull() && !m_player->recording() && m_forming == Forming::None)
+    if (m_pro && m_tab == Tab::Decor && !previewFull() && !m_player->recording() && !m_pencil && m_forming == Forming::None)
         for (const core::Id &id : alongside(p, g ? gripClip() : core::Id())) if (const auto c = p.get<core::Clip>(id)) if (const auto b = clipBox(p, *c, m_player->place())) {
             if (!g) { g = engine::PreviewScene::Grips{{}, *p.settings(), {}, {}}; g->handles = false; }
             g->more.push_back(*b);
@@ -386,13 +394,19 @@ bool MainWindow::pressFrame(const QPointF &px, Qt::KeyboardModifiers k) {
         m_gripOf = id;
         // Взяли одну из выделенных — остальные остаются выделены и едут вместе
         const bool among = id && m_timeline->picked().contains(id) && !alongside(m_workspace->project(), id).empty();
-        if (among) showGrips(m_workspace->project());
+        m_gripping = true;
+        if (among) m_timeline->setPicked(m_timeline->picked(), id);
         else m_timeline->setPicked(id ? m_timeline->unit(id) : core::Picked{});
+        m_gripping = false;
+        if (among) showGrips(m_workspace->project());
         if (!id) return false;
         // Видео первым щелчком только выбирается: иначе его легко сдвинуть нечаянно
         const auto c = m_workspace->project().get<core::Clip>(id);
         const auto t = m_workspace->project().get<core::Track>(c->track);
-        if (t->type == int(core::TrackType::Video)) return true;
+        if (t->type == int(core::TrackType::Video)) {
+            if (among) m_press = FramePress{px, {}, true, nullptr};      // отпустили, не потянув, — останется одно
+            return true;
+        }
         if (gripBox(m_workspace->project())) hit = {core::GripHit::Body, -1};
     }
     if (mine && hit.what == core::GripHit::Corner && leanable(k)) {         // угол перспективы без особого режима, как у надписи
@@ -432,7 +446,7 @@ void MainWindow::dropFrame(const QPointF &px) {
     auto press = std::exchange(m_press, {});
     if (!press) return;
     if (!press->drag) {                                        // щелчок внутри выбранного: берётся то, что сверху
-        if (press->click) if (const core::Id id = clipUnder(px); id && (!(id == gripClip()) || !alongside(m_workspace->project(), id).empty())) { m_gripOf = id; m_timeline->setPicked(m_timeline->unit(id)); showGrips(m_workspace->project()); }
+        if (press->click) if (const core::Id id = clipUnder(px); id && (!(id == gripClip()) || !alongside(m_workspace->project(), id).empty())) { m_gripOf = id; m_gripping = true; m_timeline->setPicked(m_timeline->unit(id)); m_gripping = false; showGrips(m_workspace->project()); }
         return;
     }
     const core::Id id = gripClip();
@@ -544,8 +558,8 @@ void MainWindow::replaceClip(const core::Id &clip) {
     const QString file = pickReplace(QString::fromStdString(core::toUtf8(core::realPath(from->path))));
     if (file.isEmpty()) return;
     auto got = std::make_shared<fileimport::Probed>();
-    report::background(this, [got, file] { *got = fileimport::probe(file); }, [this, got, file, clip, type = old->type, id = m_workspace->session().id()] {
-        if (!(m_workspace->session().id() == id)) return;
+    report::background(this, [got, file] { *got = fileimport::probe(file); }, [this, got, file, clip, type = old->type, id = m_workspace->session().opened()] {
+        if (!(m_workspace->session().opened() == id)) return;
         if (got->fail != media::Fail::None || !got->layers.empty() || got->file.media.type != type) {
             m_messages->show(core::MessageKind::Error, tx("missing.wrong").arg(QFileInfo(file).fileName()), got->fail != media::Fail::None ? fileimport::reason(*got) : tx(type == int(core::MediaType::Image) ? "pro.replace.wrong.picture" : "pro.replace.wrong"));
             return;
@@ -577,8 +591,8 @@ void MainWindow::replaceClip(const core::Id &clip) {
                     out->now.put(k);
                 }
             };
-            s.done = [this, out, id = m_workspace->session().id(), state = m_workspace->session().doc.state().id()](bool stopped) {
-                if (stopped || !(m_workspace->session().id() == id)) return;
+            s.done = [this, out, id = m_workspace->session().opened(), state = m_workspace->session().doc.state().id()](bool stopped) {
+                if (stopped || !(m_workspace->session().opened() == id)) return;
                 if (!out->good) { m_messages->show(core::MessageKind::Error, tx("pro.replace.failed")); return; }
                 if (m_workspace->session().doc.state().id() != state) { m_messages->show(core::MessageKind::Info, tx("pro.replace.changed"), tx("pro.replace.changed.text")); return; }
                 m_voice->later([this, out] { m_workspace->edit(std::move(out->now), tx("step.video.replace")); });
@@ -638,8 +652,8 @@ void MainWindow::takeColor(const QPointF &px) {
     const auto card = m_player->stage().baker()->card();
     if (!card) return;
     auto color = std::make_shared<std::optional<core::Rgb>>();
-    report::background(this, [color, p, take, at, x, y, card = *card, &indexes = m_player->stage().indexes()] { *color = player::colorAt(indexes, card, p, take.clip, take.effect, at, x, y); }, [this, color, take, at, id = m_workspace->session().id()] {
-        if (!(m_workspace->session().id() == id)) return;
+    report::background(this, [color, p, take, at, x, y, card = *card, &indexes = m_player->stage().indexes()] { *color = player::colorAt(indexes, card, p, take.clip, take.effect, at, x, y); }, [this, color, take, at, id = m_workspace->session().opened()] {
+        if (!(m_workspace->session().opened() == id)) return;
         if (!*color) { m_messages->show(core::MessageKind::Info, tx("vfx.take.failed")); return; }
         m_voice->later([this, color, take, at] {
             core::Project q = m_workspace->project();
@@ -670,8 +684,8 @@ void MainWindow::askCube(std::function<void(const core::Media &)> done) {
         const std::string text((std::istreambuf_iterator<char>(in)), {});
         core::Cube cube;
         got->good = core::parseCube(text, cube);
-    }, [this, got, file, done = std::move(done), id = m_workspace->session().id()] {
-        if (!(m_workspace->session().id() == id)) return;
+    }, [this, got, file, done = std::move(done), id = m_workspace->session().opened()] {
+        if (!(m_workspace->session().opened() == id)) return;
         if (!got->good) { m_messages->show(core::MessageKind::Error, QFileInfo(file).fileName(), tx("vfx.cube.bad")); return; }
         // Тот же файл уже в проекте — берётся он
         got->media.id = core::Id::make();

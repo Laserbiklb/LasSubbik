@@ -194,6 +194,7 @@ public:
     void paste(std::int64_t at);
     void duplicateMarked();
     void groupMarked(bool on);                 // «Соединить» и «Разъединить»
+    std::vector<core::Id> soundsMarked() const;
     void muteMarked();                         // «Выключить клип»
     bool canPaste() const { return !m_clipboard.empty(); }
     const core::Clipboard &clipboard() const { return m_clipboard; }
@@ -368,7 +369,7 @@ private:
     bool m_peeking = false;
     void followMouse(double x);                // временный ползунок под мышью; меньше нуля — убрать
     double m_mouseLine = -1;
-    QPointF m_mouseAt;
+    QPointF m_mouseAt{-100, -100};
     void hoverAgain();
     int m_sets = 0;                            // сколько раз пришёл проект: правка встала или нет
     bool m_undone = false, m_quiet = false;    // quiet — клипы и так были на глазах: без появления

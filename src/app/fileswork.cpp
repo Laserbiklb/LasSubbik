@@ -28,6 +28,7 @@ QString plural(int n, const char *one, const char *few, const char *many) {
 
 void MainWindow::collect() {
     if (m_collect) return;
+    if (m_tasks->doing("collect")) return void(m_messages->show(core::MessageKind::Info, tx("collect.already")));
     // Проект дописывается — его папка данных может переезжать
     if (m_workspace->session().saving()) return m_workspace->whenIdle([this] { collect(); });
     const core::State state = m_workspace->session().doc.state();
@@ -106,6 +107,12 @@ void MainWindow::pack(std::shared_ptr<core::PackPlan> plan, const QString &name,
 
 // ---------------------------------------------------------------- архив с проектом
 
+// На экране вопрос или читается другой проект — подождать: иначе распакованное не открылось бы молча
+void MainWindow::openCalm(const QString &file) {
+    if (!m_workspace->busy() && !m_workspace->question()) return m_workspace->open(file);
+    QTimer::singleShot(300, this, [this, file] { openCalm(file); });
+}
+
 void MainWindow::openArchive(const QString &zip) {
     if (m_unpacking.contains(zip)) return void(m_messages->show(core::MessageKind::Info, tx("unpack.already")));
     m_unpacking.insert(zip);
@@ -124,9 +131,9 @@ void MainWindow::openArchive(const QString &zip) {
         if (out->error == core::Error::None) {
             QStringList fonts;
             for (const QFileInfo &i : QDir(qs(out->project.parent_path()) + QStringLiteral("/Шрифты")).entryInfoList(QDir::Files)) fonts << i.absoluteFilePath();
-            if (fonts.isEmpty() || !m_fonts) return m_workspace->open(qs(out->project));
+            if (fonts.isEmpty() || !m_fonts) return openCalm(qs(out->project));
             // Шрифты из архива — в папку LasSubbik 2, и только потом проект: надписи сразу такие, как были
-            return m_fonts->takeQuiet(fonts, [this, project = qs(out->project)](int, const QStringList &) { m_workspace->open(project); });
+            return m_fonts->takeQuiet(fonts, [this, project = qs(out->project)](int, const QStringList &) { openCalm(project); });
         }
         const QString why = out->error == core::Error::NotProject ? tx("unpack.none") : out->error == core::Error::NoSpace ? tx("collect.space").arg(sizeText(out->need, 2))
                           : out->error == core::Error::Broken ? tx("unpack.broken") : reasonText(out->error, zip);
@@ -140,8 +147,8 @@ void MainWindow::openArchive(const QString &zip) {
 void MainWindow::lookForLost(bool opening, std::function<void()> after) {
     if (opening) checkCuts();
     auto lost = std::make_shared<std::vector<core::Media>>();
-    report::background(this, [lost, p = m_workspace->whole()] { *lost = core::missingFiles(p); }, [this, lost, opening, after, id = m_workspace->session().id()] {
-        if (m_workspace->session().id() != id || !m_editing) return;
+    report::background(this, [lost, p = m_workspace->whole()] { *lost = core::missingFiles(p); }, [this, lost, opening, after, id = m_workspace->session().opened()] {
+        if (m_workspace->session().opened() != id || !m_editing) return;
         std::set<core::Id> ids;
         for (const core::Media &m : *lost) ids.insert(m.id);
         m_timeline->setLost(ids);

@@ -68,7 +68,8 @@ private:
     int m_age = -1;                                        // состав склада, по которому сделан план
     std::set<std::vector<core::Id>> m_slow;
     bool m_newSlow = false;
-    std::vector<Part> m_parts;                             // по порядку
+    std::shared_ptr<const std::vector<Part>> m_parts = std::make_shared<const std::vector<Part>>();        // целиком новый, поэтому читается без замка
+    //                            // по порядку
     std::vector<Span> m_spans;
     std::shared_ptr<core::PaintPlans> m_paint;              // только для своего потока
     std::int64_t m_cursor = 0;

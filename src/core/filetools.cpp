@@ -186,7 +186,8 @@ Error packProject(const PackPlan &plan, const std::string &project, const std::s
     m.app = app;
     Error e = writeProject(lsub, plan.state, m);
     ZipWriter z;
-    if (e == Error::None) e = z.create(part);
+    bool mine = false;
+    if (e == Error::None) { e = z.create(part); mine = e == Error::None; }
     if (e == Error::None) e = z.add(project + ".lsub", lsub, stop);
     if (e == Error::None) e = z.addData(toUtf8(dataFolderFor(fromUtf8(project + ".lsub")).filename()) + "/lassubbik.id", m.project.text());
     std::uint64_t done = 0;
@@ -197,7 +198,7 @@ Error packProject(const PackPlan &plan, const std::string &project, const std::s
     if (const Error f = z.finish(); e == Error::None) e = f;
     if (e == Error::None && stop.stop_requested()) e = Error::Io;
     if (e == Error::None) e = replaceFile(part, to);
-    if (e != Error::None) fs::remove(part, ec);
+    if (e != Error::None && mine) fs::remove(part, ec);      // чужой недописанный архив не трогаем
     fs::remove(lsub, ec);
     return e;
 }

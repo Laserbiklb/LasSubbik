@@ -62,17 +62,17 @@ void MainWindow::splitSounds(const std::vector<core::Id> &clips, bool track) {
     } else if (std::none_of(clips.begin(), clips.end(), [&](const core::Id &id) { const auto c = p.get<core::Clip>(id); return c && core::canSplit(p, id) == core::SplitCan::Yes && !core::splitOf(c->edits); }))
         return void(m_messages->show(core::MessageKind::Info, tx("split.nothing")));
     m_player->pause();
-    m_library->need(tx("split.need"), tx("split.need.note"), {m_library->find("bandit-v2")}, {tx("sound.split"), [this, clips, many, id = m_workspace->session().id()] { if (m_workspace->session().id() == id) startSplit(clips, many); }});
+    m_library->need(tx("split.need"), tx("split.need.note"), {m_library->find("bandit-v2")}, {tx("sound.split"), [this, clips, many, id = m_workspace->session().opened()] { if (m_workspace->session().opened() == id) startSplit(clips, many); }});
 }
 
 // Модель на месте. Пока она скачивалась, проект мог измениться: смотрится заново
 void MainWindow::startSplit(const std::vector<core::Id> &clips, bool many) {
     if (!m_editing || m_splitting.lock()) return;
     core::Session &s = m_workspace->session();
-    if (s.saving()) { m_workspace->whenIdle([this, clips, many, id = s.id()] { if (m_workspace->session().id() == id) startSplit(clips, many); }); return; }
+    if (s.saving()) { m_workspace->whenIdle([this, clips, many, id = s.opened()] { if (m_workspace->session().opened() == id) startSplit(clips, many); }); return; }
     auto l = std::make_shared<Splitting>();
     const core::Project &p = m_workspace->project();
-    l->project = s.id();
+    l->project = s.opened();
     l->at = m_workspace->at();
     l->track = many;
     for (const core::Id &id : clips) {
@@ -115,8 +115,8 @@ void MainWindow::startSplit(const std::vector<core::Id> &clips, bool many) {
         l->hold.reset();
         m_splitting.reset();
         m_sound->setSplitting(-1);
-        if (stopped || !(m_workspace->session().id() == l->project)) return;
-        m_voice->later([this, l] { if (m_workspace->session().id() == l->project) splitDone(*l); });
+        if (stopped || !(m_workspace->session().opened() == l->project)) return;
+        m_voice->later([this, l] { if (m_workspace->session().opened() == l->project) splitDone(*l); });
     };
     m_tasks->start(std::move(t));
 }
@@ -124,19 +124,25 @@ void MainWindow::startSplit(const std::vector<core::Id> &clips, bool many) {
 void MainWindow::splitDone(Splitting &l) {
     using K = core::MessageKind;
     const bool whole = l.trouble.isEmpty() && l.got.size() == l.jobs.size() && l.got.back().result == sound::Baked::Done;
+    // Успевшие клипы ставятся, а о сбое — после
+    std::size_t ready = 0;
+    while (ready < l.got.size() && l.got[ready].result == sound::Baked::Done) ++ready;
+    std::function<void()> trouble;
     if (!whole) {
         const sound::Baked why = l.got.empty() || !l.trouble.isEmpty() ? sound::Baked::Failed : l.got.back().result;
         if (why == sound::Baked::Stopped) return;
         core::warn("split.failed", {{"why", int(why)}});
         const bool memory = l.kind == neuro::Trouble::Memory;
-        return tell(K::Error, tx("split.failed"), why == sound::Baked::NoSource ? tx("split.gone") : why == sound::Baked::NoSpace ? tx("one.nospace") : l.trouble.isEmpty() ? QString() : l.kind == neuro::Trouble::NoHelper ? tx("subs.fail.helper") : memory ? tx("split.memory") : QString(), {}, false, false, l.began);
+        const QString text = why == sound::Baked::NoSource ? tx("split.gone") : why == sound::Baked::NoSpace ? tx("one.nospace") : l.trouble.isEmpty() ? QString() : l.kind == neuro::Trouble::NoHelper ? tx("subs.fail.helper") : memory ? tx("split.memory") : QString();
+        trouble = [this, text, ready, all = l.jobs.size(), began = l.began] { tell(K::Error, tx("split.failed"), (ready ? tx("made.some").arg(ready).arg(all) + QStringLiteral(" ") : QString()) + text, {}, false, false, began); };
+        if (!ready) return trouble();
     }
     if (l.made.fellBack) core::warn("split.card");
     // Проект сохранили в другое место: готовое — туда же
     if (const core::fs::path now = m_workspace->session().dataFolder(); now != l.data) {
         std::error_code ec;
         core::fs::create_directories(now / "audio" / "separated", ec);
-        for (const sound::Separated &x : l.got) for (const std::string &f : {x.files.voice, x.files.back}) {
+        for (const sound::Separated &x : l.got) if (x.result == sound::Baked::Done) for (const std::string &f : {x.files.voice, x.files.back}) {
             const core::fs::path name = core::fromUtf8(f.substr(core::splitFolder().size())), to = now / "audio" / "separated" / name;
             if (core::fs::exists(to, ec)) continue;
             core::fs::create_hard_link(l.data / "audio" / "separated" / name, to, ec);
@@ -147,14 +153,15 @@ void MainWindow::splitDone(Splitting &l) {
     core::Id track;
     int placed = 0;
     QStringList saved;
-    for (std::size_t i = 0; i < l.jobs.size(); ++i) {
+    for (std::size_t i = 0; i < ready; ++i) {
         if (core::placeSplit(p, l.jobs[i], l.got[i].files, track, tx("split.track").toStdString())) { ++placed; continue; }
         // Уборка папки данных их стёрла бы: переносим к исходному видео
         const sound::MovedOut out = sound::moveOut(l.got[i].files, core::realPath(l.jobs[i].media.path), core::fs::path(QDir::toNativeSeparators(QStandardPaths::writableLocation(QStandardPaths::MoviesLocation)).toStdWString()), tx("split.name.voice").toStdString(), tx("split.name.back").toStdString());
         for (const core::fs::path &f : {out.voice, out.back}) saved << (f.empty() ? tx("split.lost") : QDir::toNativeSeparators(QString::fromStdWString(f.wstring())));
     }
     if (placed && !editAt(l.at, std::move(p), tx("sound.split"))) return;
-    if (placed) {
+    if (trouble) trouble();
+    else if (placed) {
         const QString how = tx(l.made.gpu && l.made.cpu ? "split.on.both" : l.made.gpu ? "split.on.gpu" : "split.on.cpu"), time = took(l.began);
         QString text = l.track ? tx("split.done.many").arg(placed) + (l.skipped ? QStringLiteral(" ") + tx("split.done.skipped").arg(l.skipped) : QString()) : tx("split.done.text");
         tell(K::Done, tx("split.done").arg(how, time), text, {}, false, false, l.began);

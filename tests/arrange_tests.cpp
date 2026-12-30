@@ -364,7 +364,8 @@ static void presets() {
     CHECK(usePreset(p, {T(5)}, PresetKind::Track, presetOf(p, T(6))) && p.get<Track>(T(5))->volume == .25 && p.get<Track>(T(5))->name != p.get<Track>(T(6))->name);
     // Видео и текст
     { Clip c = *p.get<Clip>(C(1)); c.size = 2; c.x = 30; p.put(c); }
-    CHECK(usePreset(p, {C(3)}, PresetKind::Video, presetOf(p, C(1))) && p.get<Clip>(C(3))->size == 2 && p.get<Clip>(C(3))->x == 30);
+    { Clip k = *p.get<Clip>(C(3)); Row r; r.keys = {{sec(1), {{1}, {}}}, {sec(2), {{2}, {}}}}; k.keys.set("size", r); p.put(k); }     // точки прежних настроек вели бы новые
+    CHECK(usePreset(p, {C(3)}, PresetKind::Video, presetOf(p, C(1))) && p.get<Clip>(C(3))->keys.empty() && p.get<Clip>(C(3))->size == 2 && p.get<Clip>(C(3))->x == 30);
     Cue c = *p.get<Cue>(C(6)); CueStyle s = styleOf(p, c); s.size = 90; c.style = toJson(s); p.put(c);
     Cue d = c; d.id = C(10); d.start = sec(5); d.end = sec(6); d.style = {}; d.text = "другая"; p.put(d);
     CHECK(usePreset(p, {C(10)}, PresetKind::Text, presetOf(p, C(6))) && styleOf(p, *p.get<Cue>(C(10))).size == 90 && p.get<Cue>(C(10))->text == "другая");
@@ -435,6 +436,38 @@ static void crossing() {
         Clip c = *q.get<Clip>(C(5)); c.start += sec(1); q.put(c);
         settleJoins(q);
         CHECK(!q.get<Clip>(C(2))->joinTo);
+    }
+    // Кусок ускорили: за краем файла осталось меньше — затухание короче или его нет
+    {
+        Project q = d;
+        Media f = *q.get<Media>(kFilm); f.duration = sec(4); q.put(f);
+        CHECK(near_(double(crossOf(q, *q.get<Clip>(C(2)))->length) / double(kFlicks), 2));
+        f.duration = sec(3.5); q.put(f);
+        CHECK(near_(double(crossOf(q, *q.get<Clip>(C(2)))->length) / double(kFlicks), 1));
+        f.duration = sec(3); q.put(f);
+        CHECK(!crossOf(q, *q.get<Clip>(C(2))));
+    }
+    // Разрез одной записи сводится по прямой: по мощности середина стала бы громче. Копия двух — с переходом
+    {
+        Project q = base();
+        clip(q, 21, 6, kSong, 20, 4, 0, 10); clip(q, 22, 6, kSong, 24, 4, 0, 14);
+        CHECK(setCross(q, C(21), sec(1)));
+        CHECK(heardWider(q).at(C(21))->fadeOutShape == Fade::Even && heardWider(d).at(C(2))->fadeOutShape == Fade::Smooth);
+        Move k(q, rowsOf(q), {C(21), C(22)}, C(21), sec(9.08));
+        k.to(where(20, 5, true));
+        const Project two = k.drop();
+        int joined = 0;
+        two.each<Clip>([&](const Clip &c) { if (const auto j = crossOf(two, c)) { ++joined; CHECK(j->length == sec(1)); } });
+        CHECK(joined == 2 && clean(two));
+    }
+    // Дорожка голоса опустела, а под неё тихнет музыка — остаётся
+    for (const bool duck : {false, true}) {
+        Project q = base();
+        if (duck) { Track t = *q.get<Track>(T(5)); t.duck.under = T(6); q.put(t); }
+        Move k(q, rowsOf(q), {}, C(5), sec(9.08));
+        k.to(where(14, 4));
+        const Project r = k.drop();
+        CHECK(on(r, 5, 5) && bool(r.get<Track>(T(6))) == duck);
     }
     // Видео со звуком едет на занятое место — звук уходит на другую дорожку
     { Move v(p, rows, {}, C(1), sec(9.08)); v.to(where(8, 3)); const Project q = v.drop(); bool any = false; q.each<Clip>([&](const Clip &c) { any = any || c.joinTo; }); CHECK(!any && !on(q, 2, 5)); }

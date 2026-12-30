@@ -70,6 +70,7 @@ void MainWindow::makeDecor() {
     m_decor->onMarkTurn = [this, edit](bool on) {
         if (m_voice->refuse()) return showDecor();
         core::Project p = m_workspace->project();
+        if (const auto lane = p.get<core::Track>(core::kMarkTrack); lane && lane->locked) return showDecor();       // заперта
         core::turnMark(p, on);
         edit(std::move(p), tx(on ? "step.mark.on" : "step.mark.off"), {});
         if (on && core::markOf(m_workspace->project()).text.empty()) m_decor->mark()->focusText();
@@ -624,12 +625,12 @@ void MainWindow::coverFrame(bool chat) {
     s.height = project.settings()->height;
     s.captions = s.mark = !chat;
     s.film = core::eraseWork(project, at, at + 1) > 0;     // стёртое место ждём готовым
-    m_frames->ask(std::move(s), [this, chat, id = m_workspace->session().id()](int w, int h, std::vector<std::uint32_t> dots) {
+    m_frames->ask(std::move(s), [this, chat, id = m_workspace->session().opened()](int w, int h, std::vector<std::uint32_t> dots) {
         QImage i;
         if (w > 0) i = QImage(reinterpret_cast<const uchar *>(dots.data()), w, h, w * 4, QImage::Format_RGB32).copy();
         QMetaObject::invokeMethod(this, [this, chat, id, i] {
             m_coverBusy = false;
-            if (!(m_workspace->session().id() == id)) return;
+            if (!(m_workspace->session().opened() == id)) return;
             if (i.isNull()) { m_messages->show(core::MessageKind::Error, tx("cover.failed"), tx("cover.failed.text")); return; }
             if (chat) return openChat(i);
             saveCover(i, "cover_frame", false, [this](bool good) { if (good) m_hint->flash(tx("cover.taken")); else m_messages->show(core::MessageKind::Error, tx("cover.failed"), tx("cover.failed.text")); });
@@ -699,8 +700,8 @@ void MainWindow::saveCover(const QImage &image, const std::string &name, bool ow
         got->media = p.file.media;
         got->media.path = core::dataName(got->name);
         got->good = p.fail == media::Fail::None && got->media.type == int(core::MediaType::Image);
-    }, [this, got, own, done, id = s.id(), data = s.dataFolder()] {
-        if (!(m_workspace->session().id() == id) || !got->good || m_workspace->session().dataFolder() != data) return done(false);
+    }, [this, got, own, done, id = s.opened(), data = s.dataFolder()] {
+        if (!(m_workspace->session().opened() == id) || !got->good || m_workspace->session().dataFolder() != data) return done(false);
         m_voice->later([this, got, own, done] {
             core::Project p = m_workspace->project();
             core::putCover(p, got->media, own);
@@ -713,8 +714,8 @@ void MainWindow::coverOwn() {
     const QString file = pickCover();
     if (file.isEmpty()) return;
     auto got = std::make_shared<fileimport::Probed>();
-    report::background(this, [got, file] { *got = fileimport::probe(file); }, [this, got, file, id = m_workspace->session().id()] {
-        if (!(m_workspace->session().id() == id)) return;
+    report::background(this, [got, file] { *got = fileimport::probe(file); }, [this, got, file, id = m_workspace->session().opened()] {
+        if (!(m_workspace->session().opened() == id)) return;
         if (got->fail != media::Fail::None || got->file.media.type != int(core::MediaType::Image)) {
             m_messages->show(core::MessageKind::Error, tx("missing.wrong").arg(QFileInfo(file).fileName()), got->fail != media::Fail::None ? fileimport::reason(*got) : tx("cover.wrong"));
             return;

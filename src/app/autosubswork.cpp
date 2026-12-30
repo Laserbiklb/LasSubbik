@@ -21,14 +21,15 @@ QString madeOn(bool gpu, bool cpu) { return tx(gpu && cpu ? "subs.on.both" : gpu
 }  // namespace
 
 // Папка данных во время работы может переехать: проект сохранили
-struct MainWindow::Folder { std::mutex lock; core::fs::path path; bool saved = false; core::Id id; };
+struct MainWindow::Folder { std::mutex lock; core::fs::path path; bool saved = false; core::Id id, project; };       // id — открытый документ, project — номер в файле
 
 std::shared_ptr<MainWindow::Folder> MainWindow::dataPlace() {
     const core::Session &s = m_workspace->session();
     auto f = m_folder.lock();                      // распознавание и «Кто говорит» могут идти сразу
-    if (f && f->id == s.id()) return f;
+    if (f && f->id == s.opened()) return f;
     f = std::make_shared<Folder>();
-    f->id = s.id();
+    f->id = s.opened();
+    f->project = s.id();
     f->path = s.readOnly() ? core::fs::path() : s.dataFolder();
     f->saved = !s.file().empty();
     m_folder = f;
@@ -40,7 +41,7 @@ neuro::Keep MainWindow::keepOf(const std::shared_ptr<Folder> &f) {
         std::error_code ec;
         if (core::fs::is_directory(f->path, ec)) return;
         core::fs::create_directories(f->path, ec);
-        if (f->saved) core::markDataFolder(f->path, f->id);
+        if (f->saved) core::markDataFolder(f->path, f->project);
     }};
 }
 
@@ -72,9 +73,10 @@ void MainWindow::makeAutosubs() {
     if (auto *b = m_left->page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("translate"))) connect(b, &QAbstractButton::clicked, this, [this] { translate(); });
     connect(m_workspace, &Workspace::saved, this, [this] {
         const auto f = m_folder.lock();
-        if (!f || !(f->id == m_workspace->session().id())) return;
+        if (!f || !(f->id == m_workspace->session().opened())) return;
         std::lock_guard g(f->lock);
         f->path = m_workspace->session().dataFolder();
+        f->project = m_workspace->session().id();
         f->saved = !m_workspace->session().file().empty();
     });
 }
@@ -119,8 +121,8 @@ void MainWindow::autosubs() {
         std::error_code ec;
         std::set<std::string> seen;
         for (const core::HeardClip &c : clips) if (seen.insert(c.media.path).second && core::fs::exists(core::realPath(c.media.path), ec)) { *any = true; return; }
-    }, [this, any, local, id = m_workspace->session().id()] {
-        if (!(m_workspace->session().id() == id)) return;
+    }, [this, any, local, id = m_workspace->session().opened()] {
+        if (!(m_workspace->session().opened() == id)) return;
         if (!*any) return void(m_messages->show(core::MessageKind::Error, tx("subs.auto.lost")));
         const QString where = asrWhere();
         if (online(where) && m_settings.secret(where).isEmpty()) return askKey(where, [this, where, local] { needModels(where, *local, [this, where] { listen(where); }); });
@@ -154,7 +156,7 @@ void MainWindow::needModels(const QString &where, bool who, std::function<void()
 void MainWindow::listen(const QString &where, std::vector<core::HeardClip> only, const core::Id &into) {
     if (!m_editing || m_listening.lock()) return;
     core::Session &s = m_workspace->session();
-    if (s.saving()) { m_workspace->whenIdle([this, id = s.id(), where, only = std::move(only), into] { if (m_workspace->session().id() == id) listen(where, only, into); }); return; }      // папка данных как раз может переезжать
+    if (s.saving()) { m_workspace->whenIdle([this, id = s.opened(), where, only = std::move(only), into] { if (m_workspace->session().opened() == id) listen(where, only, into); }); return; }      // папка данных как раз может переезжать
     auto l = std::make_shared<Listening>();
     const auto range = core::rangeOf(m_workspace->project());
     l->clips = only.empty() ? core::toHear(m_workspace->project(), range).clips : std::move(only);
@@ -162,7 +164,7 @@ void MainWindow::listen(const QString &where, std::vector<core::HeardClip> only,
     m_player->pause();
     l->where = where;
     l->into = into;
-    l->project = s.id();
+    l->project = s.opened();
     l->at = m_workspace->at();
     l->ranged = range.has_value();
     l->who = optionOn(m_settings, "asrWho") && !(online(where) && m_skipWho);
@@ -229,8 +231,8 @@ void MainWindow::listen(const QString &where, std::vector<core::HeardClip> only,
     t.done = [this, l](bool stopped) {
         l->hold.reset();
         m_listening.reset();
-        if (!(m_workspace->session().id() == l->project)) return;
-        m_voice->later([this, l, stopped] { if (m_workspace->session().id() == l->project) heard(*l, stopped); });
+        if (!(m_workspace->session().opened() == l->project)) return;
+        m_voice->later([this, l, stopped] { if (m_workspace->session().opened() == l->project) heard(*l, stopped); });
     };
     m_tasks->start(std::move(t));
 }
@@ -272,7 +274,7 @@ void MainWindow::heard(const Listening &l, bool stopped) {
         if (!done) return;
     }
     const QString part = tx("subs.auto.part").arg(clock(h.done), clock(h.all)).arg(n);
-    const MessageAction again{tx("subs.auto.again"), [this] { autosubs(); }, [this, id = l.project] { return m_editing && m_workspace->session().id() == id && !m_listening.lock(); }};
+    const MessageAction again{tx("subs.auto.again"), [this] { autosubs(); }, [this, id = l.project] { return m_editing && m_workspace->session().opened() == id && !m_listening.lock(); }};
     if (h.service) {
         failedOnline(l, n ? track : core::Id(), h.done > 0 ? part : QString());
     } else if (!h.trouble.empty()) {
@@ -305,8 +307,8 @@ void MainWindow::failedOnline(const Listening &l, const core::Id &track, const Q
         if (!part.isEmpty()) m_messages->show(core::MessageKind::Info, part);
         if (l.got.left.empty() || QApplication::activeModalWidget()) return void(tell(core::MessageKind::Error, tx("subs.lost.title").arg(name), {}, {}, false, false, l.began));
         auto go = [this, left = l.got.left, track, id = l.project, at = l.at](bool) {
-            if (!(m_workspace->session().id() == id) || !(m_workspace->at() == at)) return;
-            needModels(QStringLiteral("here"), optionOn(m_settings, "asrWho"), [this, left, track, id, at] { if (m_workspace->session().id() == id && m_workspace->at() == at) listen(QStringLiteral("here"), left, track); });
+            if (!(m_workspace->session().opened() == id) || !(m_workspace->at() == at)) return;
+            needModels(QStringLiteral("here"), optionOn(m_settings, "asrWho"), [this, left, track, id, at] { if (m_workspace->session().opened() == id && m_workspace->at() == at) listen(QStringLiteral("here"), left, track); });
         };
         m_subsQuestion = new Question(this, tx("subs.lost.title").arg(name), tx(l.got.done > 0 ? "subs.lost.rest" : "subs.lost.all"), {{tx("cancel"), {}}, {tx("subs.lost.here"), std::move(go)}});
         m_subsQuestion->setAttribute(Qt::WA_DeleteOnClose);

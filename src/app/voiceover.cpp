@@ -172,8 +172,8 @@ void VoiceOver::rescue() {
             core::Json note;
             if (auto r = sound::Recorder::rescue(f, note)) found->push_back({*r, {core::Id::parse(note["track"].toString()), note["name"].toString()}});
         }
-    }, [this, found, id = m_workspace.session().id()] {
-        if (found->empty() || m_workspace.session().id() != id || m_workspace.session().readOnly()) return;
+    }, [this, found, id = m_workspace.session().opened()] {
+        if (found->empty() || m_workspace.session().opened() != id || m_workspace.session().readOnly()) return;
         later([this, found] {
             const auto known = core::recordingsIn(m_workspace.session().doc.state());
             for (const Found &x : *found) {

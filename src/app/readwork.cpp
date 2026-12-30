@@ -92,7 +92,7 @@ void MainWindow::readBox(const core::Part &box) {
     const auto clip = core::clipOnTop(p, at);
     if (!clip || m_player->missing().contains(clip->media)) return void(m_messages->show(core::MessageKind::Info, tx("read.nothing.under")));
     auto l = std::make_shared<ReadingFrame>();
-    l->project = m_workspace->session().id();
+    l->project = m_workspace->session().opened();
     l->at = m_workspace->at();
     l->time = at;
     l->box = box;
@@ -103,7 +103,7 @@ void MainWindow::readBox(const core::Part &box) {
     const int model = m_library->find("pp-ocrv6");
     if (model < 0) return;
     m_library->need(tx("read.need"), tx("read.need.note"), {model}, {tx("read.again"), [this, l, model] {
-        if (!m_editing || !(m_workspace->session().id() == l->project) || m_readingFrame.lock()) return;
+        if (!m_editing || !(m_workspace->session().opened() == l->project) || m_readingFrame.lock()) return;
         l->still = std::make_shared<player::Still>(m_player->stage().indexes(), [card = m_player->stage().baker() ? m_player->stage().baker()->card() : std::nullopt] { return card; });
         m_readingFrame = l;
         const neuro::Sight see = sight ? sight() : neuro::realSight(m_library->file(model, ""));
@@ -117,8 +117,8 @@ void MainWindow::readBox(const core::Part &box) {
         t.done = [this, l](bool stopped) {
             m_readingFrame.reset();
             l->still.reset();                      // видеопамять — тем, кто работает
-            if (stopped || !(m_workspace->session().id() == l->project)) return;
-            m_voice->later([this, l] { if (m_workspace->session().id() == l->project) frameRead(*l); });
+            if (stopped || !(m_workspace->session().opened() == l->project)) return;
+            m_voice->later([this, l] { if (m_workspace->session().opened() == l->project) frameRead(*l); });
         };
         m_tasks->start(std::move(t));
     }});
