@@ -301,6 +301,34 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
     }
     CHECK(now().get<Mask>(poly)->keys.empty() && title() == "Убрать все точки");
 
+    {   // Настройки маски — другой: без формы и вместе с ней
+        Id other;
+        now().each<Mask>([&](const Mask &m) { if (!(m.id == poly)) other = m.id; });
+        CHECK(other && w.timeline()->presets(poly).size() == 2 && !w.timeline()->presets(other)[1].enabled);
+        { Project x = now(); changeMask(x, poly, [](MaskLook &l) { l.way = MaskWay::Color; l.color = "#12ab34"; l.soft = 9; }); w.workspace().edit(std::move(x), "Проба"); }
+        w.timeline()->presets(poly)[0].run();
+        const MaskLook from = look(poly), was = look(other);
+        const Spot centre = was.middle;
+        for (const int answer : {0, 2, 1}) {                   // «Отмена», «Только настройки», «Вместе с формой»
+            const auto steps = title();
+            w.timeline()->presets(other)[1].run();
+            QTest::qWait(60);
+            Question *q = nullptr;
+            for (QWidget *x : w.findChildren<QWidget *>()) if (auto *k = dynamic_cast<Question *>(x); k && k->isVisible()) q = k;
+            CHECK(q && q->title() == "Поменять и форму маски?" && q->buttons().size() == 3);
+            if (!q) break;
+            if (!answer) { if (!shots.isEmpty()) q->grab().save(shots + "/маска_форма.png"); }
+            q->buttons()[answer]->click();
+            QTest::qWait(60);
+            const MaskLook n = look(other);
+            if (!answer) CHECK(n == was && title() == steps);
+            else CHECK(n.way == MaskWay::Color && n.color == "#12ab34" && n.soft == 9 && n.middle == centre && sameShape(n, from) == (answer == 1) && title() == "Вставить настройки");
+            if (answer == 2) CHECK(n.form == was.form && n.size == was.size && n.points == was.points);
+        }
+        fire("undo"); fire("undo"); fire("undo");
+        CHECK(look(other) == was);
+    }
+
     // Меню на видео: дублировать — над оригиналом на то же время; удалить
     CHECK(pl.frameMouse.menu(QPointF(middle(poly)) * w.preview()->devicePixelRatioF(), w.preview()->mapToGlobal(middle(poly))));
     QTest::qWait(60);
@@ -310,7 +338,7 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
     if (menu) {
         QStringList names;
         for (const MenuItem &i : menu->items()) if (!i.line) names << i.text;
-        CHECK(names == QStringList({"Чем закрыть", "Ехать за маской", "Прочитать текст в рамке…", "Форма", "Дублировать", "На весь ролик", "Удалить"}));
+        CHECK(names == QStringList({"Чем закрыть", "Ехать за маской", "Прочитать текст в рамке…", "Форма", "Скопировать настройки", "Вставить настройки", "Дублировать", "На весь ролик", "Удалить"}));
         for (const MenuItem &i : menu->items()) if (i.text == "Дублировать") { const auto run = i.run; menu->close(); run(); break; }
     }
     CHECK(masks().size() == 3 && title() == "Дублирование");

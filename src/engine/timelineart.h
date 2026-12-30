@@ -152,7 +152,7 @@ private:
     Com<ID3D11Buffer> m_view;
     Com<ID3D11BlendState> m_blend;
     Com<ID3D11RasterizerState> m_raster;
-    Com<ID2D1PathGeometry> m_lock, m_chain, m_layers, m_flag;
+    Com<ID2D1PathGeometry> m_lock, m_chain, m_layers, m_flag, m_head;
     Com<ID2D1StrokeStyle> m_round, m_dash;
     std::map<UINT, Com<ID2D1LinearGradientBrush>> m_echo;      // по цвету
     int m_drawn = 0;

@@ -436,11 +436,12 @@ void CueEditor::showOriginal() {
 void CueEditor::beginOriginal() {
     if (!m_under) return begin();
     m_only = true;
+    m_under->show();
+    setFocusProxy(m_under);
+    m_under->setFocus();                                       // раньше, чем спрячутся остальные: уйдёт фокус из строки — она закроется
     m_field->hide();
     m_who->hide();
     for (TextField *f : m_time) f->hide();
-    setFocusProxy(m_under);
-    m_under->show();
     resizeEvent(nullptr);
     if (onResize) onResize();
     update();

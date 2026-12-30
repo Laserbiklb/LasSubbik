@@ -406,6 +406,7 @@ void CueList::writeText() {
     if (!m_editor || !onText) return;
     const core::RichText t = m_editor->text();
     if (!t.text.empty()) onText(m_editor->id(), t);            // пустой не сохраняется: остаётся прежний
+    if (const auto original = m_editor ? m_editor->newOriginal() : std::nullopt; original && onOriginal) { m_editor->originalWritten(); onOriginal(m_editor->id(), *original); }
 }
 
 void CueList::finish(bool write) {
@@ -413,11 +414,7 @@ void CueList::finish(bool write) {
     if (write && m_editor->timesTouched()) m_editor->writeTimes();
     if (!m_editor || m_closing) return;            // список успел собраться заново
     m_closing = true;
-    if (write) {
-        const auto original = m_editor->newOriginal();
-        writeText();
-        if (original && onOriginal) onOriginal(m_editor->id(), *original);
-    }
+    if (write) writeText();
     CueEditor *old = m_editor;
     const int row = rowOf(old->id());
     m_editor = nullptr;

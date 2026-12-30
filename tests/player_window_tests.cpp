@@ -2246,6 +2246,24 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     w.commands().trigger("delete");
     CHECK(core::keyFrames(now(), clip(film)).size() == 1 && title() == "Убрать точку" && clip(film).length == sec(4));      // клип цел
     undoTo(first);
+    {   // Наконечник красной линии: взялись сбоку — не прыгает, тянется на столько же; рядом с ним линейка прежняя
+        t.setView({0, 100});
+        p.go(sec(2), false);
+        settle();
+        const auto headAt = [&](double at, int by) { return QPoint(int(std::lround(t.shown().x(at))) + by, 14); };
+        const std::int64_t stood = p.cursor();
+        QTest::mousePress(lanes, Qt::LeftButton, {}, headAt(2, 6));
+        QTest::mouseRelease(lanes, Qt::LeftButton, {}, headAt(2, 6));
+        settle();
+        CHECK(p.cursor() == stood);
+        const QPoint head = headAt(2, 6);
+        dragTo(head, head + QPoint(137, 0));
+        CHECK(std::abs(double(p.cursor() - stood) / double(core::kFlicks) - 1.37) < .05);
+        saveWhole(w, "наконечник");
+        QTest::mouseClick(lanes, Qt::LeftButton, {}, headAt(1, 0));
+        settle();
+        CHECK(std::abs(double(p.cursor() - sec(1))) / double(core::kFlicks) < .03);
+    }
     // Переход: «+» на стыке, край, меню, Delete
     p.go(sec(2), false);
     t.setPicked({});
@@ -2946,6 +2964,58 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         QTest::mouseDClick(list.viewport(), Qt::LeftButton, {}, there);
         CHECK(list.editor() && list.editor()->id() == below);
         list.finish(false);
+        {   // Английский текст: вписать, править только его, Tab — к следующей, меню серой строки, кнопка справа, Ctrl+S
+            const auto start = pos();
+            const auto english = [&](int row) { return now().get<core::Cue>(list.idAt(row))->original; };
+            const std::string russian = text(0).text;
+            const auto pickItem = [&](const QList<MenuItem> &l, const char *name) { for (const MenuItem &i : l) if (i.text == name && i.enabled && i.run) { i.run(); QTest::qWait(40); return true; } return false; };
+            list.edit(list.idAt(0));
+            QTest::qWait(30);
+            CHECK(list.editor() && !list.editor()->only() && list.editor()->under() && !list.editor()->under()->isHidden() && list.editor()->under()->text().isEmpty());
+            list.finish(false);
+            CHECK(!w.look()->control<Button>("Изменить только английский"));
+            CHECK(pickItem(list.menu(list.idAt(0)), "Добавить английский текст"));
+            CHECK(list.editor() && list.editor()->only() && list.editor()->under()->hasFocus() && list.editor()->field()->isHidden());
+            if (!list.editor()) return;
+            QTest::keyClicks(list.editor()->under(), "First line");
+            saveWhole(w, "субтитры_только_английский");
+            QTest::keyClick(list.editor()->under(), Qt::Key_Tab);
+            QTest::qWait(40);
+            CHECK(english(0) == "First line" && text(0).text == russian && title() == "Английский текст" && pos() == start + 1);
+            CHECK(list.editor() && list.editor()->only() && list.editor()->id() == list.idAt(1) && list.editor()->under()->hasFocus());
+            if (list.editor()) QTest::keyClick(list.editor()->under(), Qt::Key_Escape);
+            CHECK(!list.editor() && english(1).empty() && pos() == start + 1);
+            // Двойной щелчок по серой строке — только он; Ctrl+S записывает и его
+            const QRect r = list.rectAt(0);
+            const QPoint gray(r.left() + 60, r.bottom() - 9);
+            QTest::mouseClick(list.viewport(), Qt::LeftButton, {}, gray);
+            QTest::mouseDClick(list.viewport(), Qt::LeftButton, {}, gray);
+            QTest::qWait(40);
+            CHECK(list.editor() && list.editor()->only());
+            if (list.editor()) {
+                list.editor()->under()->selectAll();
+                QTest::keyClicks(list.editor()->under(), "Second");
+                w.commands().refuse("save");
+                CHECK(english(0) == "Second" && list.editor() && text(0).text == russian);
+                QTest::keyClick(list.editor()->under(), Qt::Key_Return);
+            }
+            CHECK(!list.editor() && pos() == start + 2);
+            // Кнопка справа
+            w.timeline()->setPicked({list.idAt(0)}, list.idAt(0));
+            QTest::qWait(60);
+            auto *b = w.look()->control<Button>("Изменить только английский");
+            CHECK(b != nullptr);
+            if (b) { b->click(); QTest::qWait(40); }
+            CHECK(list.editor() && list.editor()->only() && list.editor()->under()->hasFocus());
+            list.finish(false);
+            // Меню серой строки
+            QStringList names;
+            for (const MenuItem &i : list.menuUnder(list.idAt(0))) if (!i.line) names << i.text;
+            CHECK(names == QStringList({"Изменить только английский", "Скопировать английский текст", "Убрать английский текст", "Не показывать английский"}));
+            CHECK(pickItem(list.menuUnder(list.idAt(0)), "Убрать английский текст") && english(0).empty() && pos() == start + 3);
+            while (pos() > start) w.commands().trigger("undo");
+            CHECK(english(0).empty() && text(0).text == russian);
+        }
         // Отмена при открытой правке отменяет напечатанное
         list.edit(list.idAt(0));
         type(list.editor()->field(), "Три");

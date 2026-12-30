@@ -117,6 +117,19 @@ TimelineArt::TimelineArt(const Tools &t) {
     g->AddLine({4.5f, 10.5f});
     g->EndFigure(D2D1_FIGURE_END_CLOSED);
     check("маркер", g->Close());
+    // Наконечник красной линии: 13×15, остриём вниз, верхние углы скруглены
+    check("наконечник", t.shapes->CreatePathGeometry(&m_head));
+    check("наконечник", m_head->Open(&g));
+    g->BeginFigure({-4, 0}, D2D1_FIGURE_BEGIN_FILLED);
+    g->AddLine({4, 0});
+    g->AddArc(D2D1::ArcSegment({6.5f, 2.5f}, {2.5f, 2.5f}, 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+    g->AddLine({6.5f, 8});
+    g->AddLine({0, 15});
+    g->AddLine({-6.5f, 8});
+    g->AddLine({-6.5f, 2.5f});
+    g->AddArc(D2D1::ArcSegment({-4, 0}, {2.5f, 2.5f}, 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+    g->EndFigure(D2D1_FIGURE_END_CLOSED);
+    check("наконечник", g->Close());
     // Слои у составного: значок lay
     check("слои", t.shapes->CreatePathGeometry(&m_layers));
     check("слои", m_layers->Open(&g));
@@ -975,6 +988,14 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
     if (s.mouse >= 0 && s.mouse * k < width) fill(std::round(s.mouse * k), ruler * .5, std::max(1., std::round(k)), height - ruler * .5, 0xff5a5a, .8f);
     line(s.clock && !s.line ? s.place(at) : s.cursor, s.bright && !(s.clock && s.line) ? 0xff8080 : 0xff5a5a);
     if (s.clock && s.line) line(s.place(at), 0xf2f2f2);
+    // Наконечник на линейке: за него удобно взяться
+    if (const double x = dot(s.clock && !s.line ? s.place(at) : s.cursor), wide = std::max(1., std::round((s.bright ? 2.5 : 1.5) * k)); x > -8 * k && x < width + 8 * k) {
+        const float z = float(k * (s.bright ? 1.1 : 1));
+        d->SetTransform(D2D1::Matrix3x2F::Scale(z, z) * D2D1::Matrix3x2F::Translation(float(x - (s.bright ? std::round(.5 * k) : 0) + wide / 2), float(ruler - 15 * z)));
+        color(s.bright ? 0xff8080 : 0xff5a5a);
+        d->FillGeometry(m_head.Get(), t.brush);
+        d->SetTransform(D2D1::Matrix3x2F::Identity());
+    }
     if (s.cut >= 0) if (const double x = dot(s.cut); x > -2 && x < width) fill(x, ruler, std::max(1., std::round(k)), height - ruler, 0xffffff, .85f);
     if (s.caught >= 0) if (const double x = dot(s.caught); x > -2 && x < width) fill(x, 0, std::max(1., std::round(1.5 * k)), height, 0xffd15c);
     if (!s.tip.text.empty() && t.fonts) {

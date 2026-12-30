@@ -274,6 +274,8 @@ public:
 private:
     void hover(const QPointF &p);
     bool nearLine(const QPointF &p) const;
+    double headX() const;                                      // где наконечник красной линии
+    bool onHead(const QPointF &p) const;
     void drag(double x);
     struct Hit { const core::Bar *bar = nullptr; int row = -1; bool left = false, right = false; core::LevelHit level; core::ClipBox box; };    // left, right — за край; level — громкость на звуковом клипе
     Hit hitAt(const QPointF &p) const;

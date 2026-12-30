@@ -685,8 +685,11 @@ void TimelinePanel::wheel(QWheelEvent *e, double x) {
     if (!m_ease.isActive()) hoverAgain();
 }
 
+double TimelinePanel::headX() const { const auto s = scene(); return shown().x(s.clock && !s.line ? s.place(engine::nowMs()) : s.cursor); }
+bool TimelinePanel::onHead(const QPointF &p) const { return end() > 0 && p.y() >= kRuler - 18 && p.y() < kRuler && std::abs(headX() - p.x()) <= 9; }
 bool TimelinePanel::nearLine(const QPointF &p) const {
-    if (p.y() < kRuler || end() <= 0) return false;
+    if (p.y() < kRuler) return onHead(p);
+    if (end() <= 0) return false;
     const auto s = scene();
     const core::TimeView v = shown();
     return std::abs(v.x(s.cursor) - p.x()) <= kNear || (s.clock && std::abs(v.x(s.place(engine::nowMs())) - p.x()) <= kNear);
@@ -843,10 +846,11 @@ void TimelinePanel::hover(const QPointF &p) {
         return;
     }
     if (p.y() < kRuler) {                                  // маркер и скобки отрезка: видно, что за них берутся
-        const core::Id mark = markerAt(p.x());
         const core::TimeView v = shown();
+        const bool head = onHead(p);
+        const core::Id mark = head ? core::Id{} : markerAt(p.x());
         const bool range = !mark && m_rangeFrom >= 0 && p.y() >= 5 && (std::abs(p.x() - v.x(m_rangeFrom) - 2) <= 5 || std::abs(p.x() - v.x(m_rangeTo) + 2) <= 5);
-        if (mark || range) { m_view->setCursor(mark ? Qt::PointingHandCursor : Qt::SizeHorCursor); return; }
+        if (mark || range) { if (std::exchange(m_bright, false)) push(); m_view->setCursor(mark ? Qt::PointingHandCursor : Qt::SizeHorCursor); return; }
     }
     if (hoverKeys(p)) return;
     const Hit h = hitAt(p);
@@ -933,7 +937,8 @@ void TimelinePanel::press(QMouseEvent *e) {
     }
     if (m_marker) { m_marker = {}; push(); }           // щёлкнули не по нему — уже не выбран
     if (p.y() < kRuler) {
-        if (const core::Id m = markerAt(p.x())) {      // щелчок по маркеру: выбран, и курсор на нём
+        const bool head = onHead(p);                   // наконечник главнее маркера под ним: иначе за него не взяться
+        if (const core::Id m = head ? core::Id{} : markerAt(p.x())) {      // щелчок по маркеру: выбран, и курсор на нём
             setPicked({});
             m_marker = m;
             push();
@@ -954,6 +959,7 @@ void TimelinePanel::press(QMouseEvent *e) {
                 return;
             }
         }
+        if (head) m_offset = p.x() - headX();          // линия не прыгает под мышь
         return grabLine(p);
     }
     if (pressKeys(e)) return;

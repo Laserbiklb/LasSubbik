@@ -76,6 +76,7 @@ public:
     bool only() const { return m_only; }
     void showOriginal();
     TextField *under() const { return m_under; }               // английский под переводом; пусто — его тут не показывают
+    void originalWritten() { if (m_under) m_under->setModified(false); }
     std::optional<QString> newOriginal() const;                // поправленный; не трогали — пусто
     // Время или текст изменились со стороны; открытое поле не трогается
     void setTimes(const core::Cue &c);
