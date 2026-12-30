@@ -85,7 +85,7 @@ namespace { quint64 g_closedBy = 0; QPointer<QWidget> g_pressed, g_opener; }
 void Popup::pressed(QWidget *button) { g_pressed = button; }
 bool Popup::closedBy(const QMouseEvent *e, const QWidget *button) { return e->timestamp() && e->timestamp() == g_closedBy && g_opener == button; }
 void Popup::setVisible(bool on) {
-    if (on != isVisible() && isWindow() && !m_aside) { if (on) motion::appear(this, m_from); else motion::leave(this); }
+    if (on != isVisible() && isWindow() && !m_aside) { if (on) motion::appear(this, m_from); else if (!m_plain) motion::leave(this); }
     QWidget::setVisible(on);
 }
 void Popup::showEvent(QShowEvent *e) { if (!m_aside && !m_opener) m_opener = std::exchange(g_pressed, nullptr); QWidget::showEvent(e); }
@@ -139,6 +139,7 @@ void Menu::popupAt(const QPoint &pos, int otherY) {
     at.setX(qMax(area.left(), qMin(at.x(), area.right() + 1 - body().width())));
     at.setY(qMax(area.top(), at.y()));
     placeBody(at);
+    m_home = at;
     Tooltips::hideNow();
     show();
     if (!m_parentMenu) setFocus();
@@ -224,7 +225,7 @@ void Menu::openSub(int i, bool selectFirst) {
     const QRect r(mapToGlobal(itemRect(i).topLeft()), itemRect(i).size());
     m_sub->popupAt({mapToGlobal(body().topRight()).x() + 3, r.y() - kPad});
     // Справа не поместилось — слева от меню
-    const QRect sb(m_sub->mapToGlobal(m_sub->body().topLeft()), m_sub->body().size());
+    const QRect sb(m_sub->m_home, m_sub->body().size());       // не pos(): окошко ещё подъезжает
     if (sb.left() < mapToGlobal(body().topRight()).x()) m_sub->placeBody({mapToGlobal(body().topLeft()).x() - 2 - sb.width(), sb.y()});
     if (selectFirst) m_sub->step(1);
 }

@@ -211,6 +211,7 @@ std::string CleanTab::signature() const {
     s += m_pen == Pen::None ? "" : "pen";
     s += busy() ? "go" : "";
     s += m_asked == m_main ? "ask" : "";
+    s += std::string(canGood && canGood() ? "g" : "") + (canBest && canBest() ? "b" : "");
     for (const core::Id &id : m_masks) if (const auto m = m_project.get<core::Mask>(id)) s += id.text() + std::to_string(int(core::wayOf(*m))) + (lockedOn(m_project, m->track) ? "l" : "u") + (m->keys.empty() ? "" : "k") + (core::formed(*m) ? "f" : "") + (core::tracked(*m) ? "t" : "");
     return s + m_main.text();
 }
@@ -289,7 +290,7 @@ void CleanTab::settings(QBoxLayout *v) {
         const bool good = canGood && canGood();
         if (!good) q->setNotReady();
         const bool best = canBest && canBest();
-        q->can = [good, best](int i) { return i == 0 || (i == 1 && good) || (i == 2 && best); };
+        q->can = [this](int i) { return i == 0 || (i == 1 && canGood && canGood()) || (i == 2 && canBest && canBest()); };      // нейросеть могла и сломаться
         if (good && !best) q->setToolTip(tx("quality.best.need"));
         q->onChange = [this](int i) { change("step.mask.quality", [i](core::MaskLook &l) { l.quality = i; }); };
         m_fill.push_back([this, q] { q->setCurrentQuiet(same<int>(m_project, [](const core::MaskLook &l) { return l.quality; }).value_or(-1)); });

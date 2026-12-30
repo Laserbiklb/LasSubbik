@@ -178,7 +178,8 @@ QString MainWindow::renderBlocked() const {
 
 void MainWindow::showRender() {
     const QString why = renderTask() ? QString() : renderBlocked();      // идёт рендер — кнопка открывает его ход
-    m_render->setEnabled(why.isEmpty());
+    // Одно место на оба условия: другая задача не мешает и есть что рендерить
+    m_render->setEnabled(renderTask() || (why.isEmpty() && m_commands.item(QStringLiteral("render")).enabled));
     m_render->setToolTip(why);
     Tooltips::setKey(m_render, why.isEmpty() ? m_commands.key(QStringLiteral("render")) : QString());
 }

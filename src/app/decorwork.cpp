@@ -64,7 +64,7 @@ void MainWindow::makeDecor() {
     m_decor->onWhat = [this] { showGrips(m_workspace->project()); showHint(); };
     m_decor->onMenu = [this](const core::Id &id, const QPoint &at) {
         if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
-        inkMenu(at);
+        inkMenu(id, at);
     };
     // ---- водяной знак
     m_decor->onMarkTurn = [this, edit](bool on) {
@@ -498,7 +498,7 @@ bool MainWindow::menuDecor(const QPointF &px, const QPoint &global) {
     if (!id && m_tab == Tab::Decor) id = clipUnder(px);
     if (!id) return false;
     if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
-    inkMenu(global);
+    inkMenu(id, global);
     return true;
 }
 
@@ -518,19 +518,30 @@ void MainWindow::markMenu(const QPoint &global) {
     m->popupAt(global);
 }
 
-void MainWindow::inkMenu(const QPoint &global) {
+void MainWindow::inkMenu(const core::Id &hit, const QPoint &global) {
     auto *m = new Menu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
+    // Что выделено: у видео копия ставится на свою дорожку, а «на весь ролик» — только картинка и рисунок. Заперто — выделять нечего
+    bool video = false, still = false;
+    for (const core::Id &k : m_timeline->picked()) {
+        const auto c = m_workspace->project().get<core::Clip>(k);
+        const auto t = c ? m_workspace->project().get<core::Track>(c->track) : nullptr;
+        video = video || (t && t->type == int(core::TrackType::Video));
+        still = still || m_workspace->project().get<core::Drawing>(k) || (t && t->type == int(core::TrackType::Image));
+    }
     MenuItem twice, drop;
     twice.text = tx("menu.duplicate");
-    twice.run = [this] { copyAbove(); };
+    twice.run = [this, video] { if (video) m_timeline->duplicateMarked(); else copyAbove(); };
+    twice.enabled = drop.enabled = video || still;
     drop.text = tx("menu.delete");
     drop.right = m_commands.key(QStringLiteral("delete"));
-    drop.run = [this] { m_timeline->eraseMarked(); };
+    drop.run = [this] { m_timeline->erasePicked(); };
     QList<MenuItem> l{readItem(), MenuItem::separator(), bindMenu(), twice};
     if (cutCan() != CutCan::No) l << cutItem();
     core::Id picture;
-    for (const core::Id &id : m_timeline->picked()) if (const auto c = m_workspace->project().get<core::Clip>(id)) if (const auto t = m_workspace->project().get<core::Track>(c->track); t && t->type == int(core::TrackType::Image)) picture = id;
+    const auto image = [this](const core::Id &k) { const auto c = m_workspace->project().get<core::Clip>(k); const auto t = c ? m_workspace->project().get<core::Track>(c->track) : nullptr; return t && t->type == int(core::TrackType::Image); };
+    if (m_timeline->picked().contains(hit) && image(hit)) picture = hit;          // по какой щёлкнули, у той и берётся вид
+    else for (const core::Id &k : m_timeline->picked()) if (image(k)) picture = k;
     if (picture) {
         MenuItem copy, paste;
         copy.text = tx("cue.look.copy");
@@ -555,7 +566,7 @@ void MainWindow::inkMenu(const QPoint &global) {
         }
         if (any) m_workspace->edit(std::move(p), tx("film.whole"));
     };
-    l << film;
+    if (still) l << film;
     // Как встала при добавлении: по центру и не крупнее, чем есть
     const core::Project &now = m_workspace->project();
     std::vector<core::Id> pictures;
@@ -582,6 +593,7 @@ bool MainWindow::nudgeInk(int dx, int dy, bool repeat) {
     const core::Canvas c(p);
     const bool any = core::moveDrawings(p, m_timeline->picked(), {}, m_player->place(), 0, 0, c.dots(dx), c.dots(dy));
     if (!any || m_voice->refuse()) return any;
+    if (bool pictures = true; m_tab == Tab::Decor && !previewFull()) shiftClips(p, dx, dy, pictures);      // выделены и картинки — едут вместе
     if (m_player->playing()) m_player->pause();
     if (!repeat) ++m_nudge;
     m_workspace->edit(std::move(p), tx("step.draw.move"), QStringLiteral("nudge ink %1").arg(m_nudge));

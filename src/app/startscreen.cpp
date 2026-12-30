@@ -110,7 +110,7 @@ protected:
         if (!work.isEmpty()) {
             const QRectF b(x, bannerY, kWidth, work.size() * kWorkRow);
             round(p, b, 9, QColor(kPicked));
-            innerLine(p, b, 9, 1, QColor(0x44, 0x70, 0xb8));
+            innerLine(p, b, 9, 1, QColor(0x4a, 0x60, 0x88));
             const QDateTime now = QDateTime::currentDateTime();
             for (int i = 0; i < work.size(); ++i) {
                 const PendingWork &w = work[i];
@@ -172,7 +172,7 @@ void StartScreen::show(const QList<RecentProject> &recent, const QList<PendingWo
     }
     for (int i = 0; i < work.size(); ++i) {
         auto *no = new Button(Button::Normal, tx("start.discard"), {}, m_page);
-        no->setFill(QColor(0x33, 0x49, 0x6f));
+        no->setFill(QColor(kCalm));
         connect(no, &QAbstractButton::clicked, this, [this, i] { if (onDiscard) onDiscard(i); });
         no->show();
         Button *yes = nullptr;

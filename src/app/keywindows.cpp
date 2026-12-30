@@ -249,7 +249,7 @@ void JoinWindow::show(int type, int side, double seconds, double most) {
     m_side = side;
     m_most = most;
     m_length->setLimits(.1, most);
-    if (!m_slider->isSliderDown() && !m_length->hasFocus()) m_length->setQuiet(seconds);
+    if (!m_slider->isSliderDown() && !(m_length->hasFocus() && m_length->isModified())) m_length->setQuiet(seconds);      // набирают — не мешаем; отменили — показываем
     fill();
 }
 void JoinWindow::fill() {

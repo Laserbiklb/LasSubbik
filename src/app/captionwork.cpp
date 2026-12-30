@@ -727,7 +727,7 @@ QList<MenuItem> MainWindow::captionMenu(const core::Id &id) {
     l << MenuItem::separator();
     if (const QString s = QString::fromStdString(c->original).trimmed(); !s.isEmpty()) item("cue.original.copy", [this, s] { QApplication::clipboard()->setText(s); m_hint->flash(tx("cue.original.copied")); });
     item("menu.duplicate", [this] { copyAbove(); });
-    item("menu.delete", [this] { m_timeline->eraseMarked(); });
+    item("menu.delete", [this] { m_timeline->erasePicked(); });
     l.last().right = m_commands.key(QStringLiteral("delete"));
     return l;
 }

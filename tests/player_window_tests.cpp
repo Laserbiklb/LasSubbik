@@ -330,7 +330,7 @@ static void zoom(MainWindow &w, Settings &s) {
     QTest::keyClick(strip->zoomBox(), Qt::Key_Space);
     QTest::qWait(40);
     Menu *m = strip->zoomBox()->findChild<Menu *>();
-    CHECK(m && m->items().size() == 11 && m->items()[1].checked && !m->items()[6].enabled && m->items()[7].text == "Авто");
+    CHECK(m && m->items().size() == 13 && m->items()[3].checked && !m->items()[8].enabled && m->items()[9].text == "Авто");
     if (m) { save(*m, "player_zoom_list"); m->close(); QTest::qWait(30); }
     // Приближение не мешает воспроизведению
     // Занятая машина облака может запнуться сама: настоящая ошибка повторится все три раза
@@ -1424,7 +1424,7 @@ static void soundTab(MainWindow &w, Settings &) {
     CHECK(!w.leftPanel()->page(Tab::Sound)->findChild<QAbstractButton *>("music"));
     saveWhole(w, "звук_только_эта");
     CHECK(!a.control<Switch>("Тише, когда говорят"));
-    CHECK(a.control<QAbstractButton>("Эффекты") != nullptr);
+    CHECK(a.control<Button>("Добавить эффект") != nullptr);
     CHECK(!a.control<NumberField>("Баланс") && !a.control<Slider>("Баланс"));      // сторона — эффект куска
     // «Тише под речь» — у дорожки с музыкой: «Что в звуке» поменяли у куска
     a.onPick({core::SoundPick::Clips, {id}, {}});
@@ -1459,7 +1459,7 @@ static void soundTab(MainWindow &w, Settings &) {
     CHECK(a.control<Button>("Скрыть") && !a.control<Button>("Подробнее"));
     settle();
     CHECK(now().get<core::Track>(track)->duck.under && a.control<NumberField>("Тише на") && a.control<NumberField>("Тише на")->text() == "12 дБ" && a.control<NumberField>("Скорость спада")->text() == "0,25 с");
-    if (auto *f = a.control<NumberField>("Возврат")) { f->setValue(1.5); settle(); }
+    if (auto *f = a.control<NumberField>("Скорость возврата")) { f->setValue(1.5); settle(); } else CHECK(!"возврат");
     CHECK(now().get<core::Track>(track)->duck.rise == 1500 && title() == "Настройки приглушения");
     a.openSection("trackFx", true);
     settle();
@@ -1488,7 +1488,7 @@ static void soundTab(MainWindow &w, Settings &) {
         if (auto *k = a.control<Button>("Убрать эффект")) k->click();
         settle();
     }
-    CHECK(now().get<core::Track>(track)->sounds.empty() && title() == "Удалить эффект" && a.control<QAbstractButton>("Эффекты"));
+    CHECK(now().get<core::Track>(track)->sounds.empty() && title() == "Удалить эффект" && a.control<Button>("Добавить эффект"));
     settle();
     while (doc.state().pos > steps) w.commands().trigger("undo");
     settle();
@@ -3314,7 +3314,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             look.pickStyle(int(look.control<ComboBox>("Стиль")->items().indexOf("Мой")));
             QTest::qWait(20);
             CHECK(look.style() == mine && look.styleName() == "Мой");
-            look.pickStyle(0);
+            look.pickStyle(1);
             QTest::qWait(20);
             CHECK(look.style().glow && look.styleName().isEmpty());
             look.pickStyle(int(look.control<ComboBox>("Стиль")->items().indexOf("Мой")));
@@ -3692,7 +3692,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         pl.go(4 * core::kFlicks + core::kFlicks * 24 / 25, false);                    // появление к этому кадру уже кончилось
         w.timeline()->setPicked({one});
         QTest::qWait(60);
-        auto *box = look.control<ComboBox>("Появление");
+        auto *box = look.control<ComboBox>("Анимация");
         CHECK(box && box->isEnabled() && box->shown() == "Нет");
         if (!box) return;
         {   // Число без Enter — той реплике, для которой печатали; просто зашли в поле и вышли — ничего
@@ -3721,7 +3721,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             w.timeline()->setPicked({one});
             QTest::qWait(60);
         }
-        const auto open = [&] { look.control<ComboBox>("Появление")->onOpen(); QTest::qWait(60); return look.anims(); };
+        const auto open = [&] { look.control<ComboBox>("Анимация")->onOpen(); QTest::qWait(60); return look.anims(); };
         const auto over = [](AnimTile *t, bool on) { if (on) { QEnterEvent e(QPointF(20, 20), QPointF(20, 20), t->mapToGlobal(QPointF(20, 20))); QApplication::sendEvent(t, &e); } else { QEvent e(QEvent::Leave); QApplication::sendEvent(t, &e); } };
         const auto tile = [&](AnimPopup *a, const char *name) { for (AnimTile *t : a->tiles()) if (t->accessibleName() == QString::fromUtf8(name)) return t; CHECK(false); return a->tiles().first(); };
         AnimPopup *a = open();
@@ -3731,7 +3731,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             a->close();
             QTest::qWait(60);
             const auto press = [&] {
-                auto *c = look.control<ComboBox>("Появление");
+                auto *c = look.control<ComboBox>("Анимация");
                 const QPoint at = c->mapTo(c->window(), c->rect().center());
                 QTest::mouseClick(c->window()->windowHandle(), Qt::LeftButton, {}, at);
                 QTest::qWait(80);
@@ -3768,7 +3768,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         CHECK(until([&] { return engineShot(*w.preview()) == still; }, 3000));
         // Щелчок выбирает: один шаг, у всех реплик, и показывает
         QTest::mouseClick(tile(a, "Всплытие"), Qt::LeftButton);
-        CHECK(doc.state().pos == step0 + 1 && title() == "Появление надписи" && style(one).in == int(E::Up) && style(two).in == int(E::Up) && tile(a, "Всплытие")->on() && !a->tiles()[0]->on() && look.control<ComboBox>("Появление")->shown() == "Всплытие");
+        CHECK(doc.state().pos == step0 + 1 && title() == "Появление надписи" && style(one).in == int(E::Up) && style(two).in == int(E::Up) && tile(a, "Всплытие")->on() && !a->tiles()[0]->on() && look.control<ComboBox>("Анимация")->shown() == "Всплытие");
         CHECK(pl.demo() && a->slider()->isEnabled());
         over(tile(a, "Всплытие"), false);
         CHECK(until([&] { return !pl.demo(); }, 3000) && until([&] { return engineShot(*w.preview()) == still; }, 3000));       // кончилась — надпись на месте

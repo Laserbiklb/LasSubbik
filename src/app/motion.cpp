@@ -61,7 +61,6 @@ public:
     Sheet(QWidget *over, int ms, std::function<void(QPainter &, double)> draw) : QWidget(over), m_draw(std::move(draw)) {
         setObjectName(QStringLiteral("motionSheet"));
         setAttribute(Qt::WA_TransparentForMouseEvents);
-        setAttribute(Qt::WA_OpaquePaintEvent);
         setGeometry(over->rect());
         show();
         raise();
@@ -159,7 +158,7 @@ void appear(QWidget *w, const QPoint &from) {
 
 void leave(QWidget *w) {
     QWidget *owner = w->parentWidget() ? w->parentWidget()->window() : nullptr;
-    if (!on() || !owner || !owner->isVisible() || !w->isVisible()) return;
+    if (!on() || !owner || !owner->isVisible() || !w->isVisible() || !IsWindowVisible(HWND(w->winId()))) return;      // программа свёрнута — и гаснуть нечему
     const double was = w->windowOpacity();
     auto *p = new Print(owner, w->grab());
     p->setGeometry(w->geometry());

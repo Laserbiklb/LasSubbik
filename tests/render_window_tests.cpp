@@ -43,7 +43,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     const auto toasts = [&] { QStringList r; for (const auto &m : w.messages().center().history()) r << QString::fromStdU32String(m.title); return r; };
     const auto open = [&] { w.commands().trigger("render"); QTest::qWait(60); return w.renderWindow(); };
     CHECK(!open() && toasts().isEmpty());          // проекта ещё нет
-    CHECK(w.renderButton()->isEnabled());
+    CHECK(!w.renderButton()->isEnabled());                     // рендерить ещё нечего
 
     w.importFiles({dir + "/ролик.mp4"});
     CHECK(until([&] { return !w.player().empty(); }));

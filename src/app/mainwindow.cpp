@@ -800,16 +800,17 @@ void MainWindow::arrange() {
     const int count = kTabs;
     // Окно узкое — у вкладок остаются одни слова
     static constexpr const char *kIcons[] = {"sub", "mask", "frm", "sound"};
+    const int want = qMin(m_project->sizeHint().width(), 160);  // имени проекта — тоже место
     for (const bool icons : {true, false}) {
         tabs = 0;
         for (int i = 0; i < count; ++i) { m_tabs[i]->setIconName(icons ? QString::fromLatin1(kIcons[i]) : QString()); tabs += m_tabs[i]->sizeHint().width(); }
-        if (menuEnd + 8 + tabs + 10 + 14 <= x) break;
+        if (menuEnd + 8 + tabs + 10 + 14 + want <= x) break;
     }
     int t = (width() - tabs) / 2;
     // Имени проекта может не хватить места, а точке «не сохранено» — всегда: вкладки чуть сжимаются
     const int tight = qMax(0, (menuEnd + 8 + tabs + 10 + 14 - x + count - 1) / count);
     tabs -= tight * count;
-    t = qMax(menuEnd + 8, qMin(t, x - 14 - tabs - 10));
+    t = qMax(menuEnd + 8, qMin(t, x - 14 - tabs - 10 - want));
     const int room = x - 14 - 10 - (t + tabs);
     for (int i = 0; i < count; ++i) { Button *b = m_tabs[i]; b->setGeometry(t, 0, b->sizeHint().width() - tight, core::kTop); t += b->width(); }
     m_plate->setGeometry(m_tabs[0]->x(), 0, t - m_tabs[0]->x(), core::kTop);
@@ -845,6 +846,7 @@ void MainWindow::setTab(Tab t) {
     showDecor();
     showClean();
     showPro();
+    if (t == Tab::Subs && m_look) m_look->timeMoved();          // пока смотрели другое, время ушло
     for (int i = 0; i < 2; ++i) if (m_panel[i].window) m_panel[i].window->setTitle(panelTitle(Panel(i)));
     arrange();
     if (!m_loading) m_settings.set("tab", int(t));
@@ -1219,7 +1221,8 @@ void MainWindow::setPreviewFull(bool on) {
     arrange();
     setUpdatesEnabled(true);
     m_preview->refresh();
-    showGrips(m_workspace->project());
+    showPro();                                 // на весь экран панели времени не видели
+    if (m_look) m_look->timeMoved();
 }
 
 // ---------------------------------------------------------------- память и закрытие
@@ -1614,7 +1617,7 @@ void MainWindow::showWorks() {
     if (!m_timeline || !m_player || !m_workspace) return;
     const bool film = m_editing && !m_player->empty();
     m_timeline->strip()->showWorks(m_commands, film);
-    m_render->setEnabled(m_commands.item(QStringLiteral("render")).enabled || (m_tasks && m_tasks->doing("render")));
+    if (m_tasks && m_voice) showRender();
     for (const auto &[tab, names] : {std::pair(Tab::Subs, QStringList{"auto"}), {Tab::Clean, {"burned", "rect", "oval", "poly", "obj"}}, {Tab::Decor, {"draw"}}})
         for (const QString &n : names) if (auto *b = m_left->page(tab)->findChild<QAbstractButton *>(n)) b->setEnabled(film);
 }
@@ -2157,7 +2160,9 @@ bool MainWindow::event(QEvent *e) {
         // Пустое место кадра и таймлайна снимает выделение. В боковых панелях правят выбранное: щелчок мимо поля его не трогает
         const QPoint at = static_cast<QMouseEvent *>(e)->position().toPoint();
         const auto in = [&](QWidget *w) { return w && w->window() == this && w->isVisible() && QRect(w->mapTo(this, QPoint(0, 0)), w->size()).contains(at); };
-        if (m_built && static_cast<QMouseEvent *>(e)->button() == Qt::LeftButton && (in(m_preview) || in(m_timeline))) m_timeline->setPicked({});
+        const Slot &view = m_panel[int(Panel::Preview)];       // поле вокруг кадра — тоже просмотр
+        const bool margin = m_built && m_editing && !view.floating && !view.hidden && m_fullWindow != this && q(core::layout(layoutIn()).preview).contains(at);
+        if (m_built && static_cast<QMouseEvent *>(e)->button() == Qt::LeftButton && (in(m_preview) || in(m_timeline) || margin)) m_timeline->setPicked({});
     }
     return r;
 }

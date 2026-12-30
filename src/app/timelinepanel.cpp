@@ -416,7 +416,7 @@ TimelinePanel::TimelinePanel(engine::Engine &engine, Commands &commands, QWidget
         setView(core::zoomView(v, core::sliderToScale(value / 1000., core::lowestScale(end(), w)), x, end(), w));
     });
     m_ease.setSingleShot(true);
-    connect(&m_ease, &QTimer::timeout, this, [this] { m_lasts = 0; push(); showBar(); });
+    connect(&m_ease, &QTimer::timeout, this, [this] { m_lasts = 0; push(); showBar(); hoverAgain(); });
     m_fading.setSingleShot(true);
     connect(&m_fading, &QTimer::timeout, this, [this] { m_fades.reset(); m_gone.reset(); push(); showBar(); });
     m_edge.setInterval(15);
@@ -568,7 +568,7 @@ void TimelinePanel::push() {
     s.lanes = m_live.rows && m_live.lanes.size() == m_live.rows->rows.size() ? m_live.lanes : m_lanes;
     s.scroll = m_scroll;
     s.hover = m_hover;
-    s.mouse = m_mouseLine;
+    s.mouse = end() > 0 ? m_mouseLine : -1;
     s.lost = m_lost;
     s.lostText = tx("clip.lost").toStdString();
     s.led = m_led;
@@ -672,6 +672,7 @@ void TimelinePanel::wheel(QWheelEvent *e, double x) {
     core::TimeView v = m_aim;
     v.start -= turn / 120 * w * .1 / v.scale;
     setView(core::boundView(v, end(), w), pad ? 0 : kSmooth);
+    if (!m_ease.isActive()) hoverAgain();
 }
 
 bool TimelinePanel::nearLine(const QPointF &p) const {
@@ -804,7 +805,11 @@ void TimelinePanel::followMouse(double x) {
     push();
 }
 
+// Таймлайн уехал под стоящей мышью: под ней другое место
+void TimelinePanel::hoverAgain() { if (m_mouseLine >= 0 && m_grab == Grab::None) hover(m_mouseAt); }
+
 void TimelinePanel::hover(const QPointF &p) {
+    m_mouseAt = p;
     peek(p);
     {
         const bool in = m_player && end() > 0 && p.x() >= 0 && p.x() <= viewWidth() && p.y() >= 0 && !nearLine(p);
@@ -1314,6 +1319,7 @@ void TimelinePanel::setTool(Tool t) {
     m_cut = m_caught = -1;
     m_view->setCursor(Qt::ArrowCursor);
     push();
+    hoverAgain();
 }
 
 void TimelinePanel::edit(core::Project p, const char *title, const QString &merge) { if (onEdit) onEdit(std::move(p), tx(title), merge); }
@@ -1494,6 +1500,7 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
             std::vector<core::Id> clips;
             for (const core::Id &k : m_picked) if (const auto c = m_project.get<core::Clip>(k)) if (const auto t = m_project.get<core::Track>(c->track); t && t->type == int(core::TrackType::Audio)) clips.push_back(k);
             if (clips.empty()) clips.push_back(id);
+            if (const auto mine = std::find(clips.begin(), clips.end(), id); mine != clips.end()) std::rotate(clips.begin(), mine, mine + 1);      // галочка — по тому, на котором щёлкнули
             // У края — сразу форма перехода, посередине — сначала с какой стороны
             const auto edge = [&](bool out) { const auto c = m_project.get<core::Clip>(id); const core::Fades f = core::fadesOf(*c); return std::max(40., double(out ? f.out : f.in) / double(c->length) * h.box.w + 6); };
             const double left = p.x() - h.box.x, right = h.box.x + h.box.w - p.x();

@@ -162,7 +162,7 @@ ProTab::ProTab(SidePanel &right, Settings &settings, QObject *parent) : Board(se
 
 bool ProTab::frames() const { return optionOn(m_settings, "timeInFrames"); }
 
-std::int64_t ProTab::at() const { return core::Grid(m_project).snap(m_at); }
+std::int64_t ProTab::at() const { return core::Grid(m_project).snap(live_ ? live_() : m_at); }
 
 std::optional<double> ProTab::same(const core::Project &p, const std::function<double(const core::Clip &)> &get) const {
     std::optional<double> r;
@@ -214,6 +214,8 @@ std::string ProTab::signature() const {
     for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) s += "|" + id.text() + c->media.text() + (m_project.get<core::Media>(c->media) ? m_project.get<core::Media>(c->media)->name : std::string()) + (locked(m_project, *c) ? "L" : "l");
     if (m_clips.size() == 1) if (const auto c = m_project.get<core::Clip>(m_clips.front())) for (const core::Effect &e : c->effects) s += "/" + std::to_string(e.id) + (e.on ? "+" : "-") + e.file;
     for (const QJsonValue &v : opened()) s += "o" + v.toString().toStdString();
+    const auto size = m_project.settings();                    // пределы ползунков — по размеру кадра
+    s += " " + std::to_string(size->width) + "x" + std::to_string(size->height);
     return s + (points() ? "*" : "");
 }
 
@@ -485,7 +487,7 @@ protected:
         if (dim()) p.setOpacity(theme::kDisabled);
         p.setRenderHint(QPainter::Antialiasing);
         if (m_by) { round(p, rect(), 5, QColor(0x3a, 0x3a, 0x3a)); innerLine(p, rect(), 4, 1.5, QColor(kAccent)); }
-        theme::text(p, QRectF(28, 0, width() - 28 - 50, height()), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(13, m_open ? 600 : 400), QColor(hot() ? kWhite : kText), true);
+        theme::text(p, QRectF(28, 0, width() - 28 - 50, height()), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(13, m_open ? 600 : 400), QColor(hot() ? kWhite : !m_switch->isChecked() ? kGray : kText), true);
         p.translate(width() - 6.5, 15);
         if (m_open) p.rotate(180);
         drawIcon(p, QStringLiteral("dn"), QRectF(-6.5, -6.5, 13, 13), QColor(kGray));
@@ -611,6 +613,7 @@ void ProTab::effect(QBoxLayout *v, const core::Effect &e, int index, int count) 
     v->addWidget(head);
     connect(head, &QAbstractButton::clicked, this, [this, id, open] { openEffect(id, !open); });
     connect(head->onOff(), &QAbstractButton::clicked, this, [this, id] { changeFx("step.fx.toggle", [id](core::Clip &c) { if (auto *x = core::effectOf(c, id)) x->on = !x->on; }); });
+    m_fill.push_back([this, head, id] { if (const auto c = m_clips.empty() ? nullptr : m_project.get<core::Clip>(m_clips.front())) for (const core::Effect &x : c->effects) if (x.id == id) head->onOff()->setChecked(x.on); });
     const auto moveTo = [this, id](int to) { changeFx("step.fx.order", [id, to](core::Clip &c) { core::moveEffect(c, id, to); }); };
     // Синяя черта — куда эффект встанет, если отпустить сейчас
     head->onOver = [this, head, index](int by) {

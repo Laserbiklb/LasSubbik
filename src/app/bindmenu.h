@@ -24,6 +24,7 @@ public:
     explicit BindBox(QWidget *parent = nullptr);
     void show(const core::Project &p, std::vector<core::Id> ids, std::int64_t time);
     BindEdit onEdit;
+    std::function<std::int64_t()> live;                        // где курсор сейчас: цепляется на этом кадре
     ComboBox *mask() const { return m_mask; }
     ComboBox *calm() const { return m_calm; }
     CheckBox *part(int i) const { return m_parts[i]; }         // место, поворот, размер, перспектива
@@ -33,6 +34,7 @@ private:
     core::Project m_project;
     std::vector<core::Id> m_ids;
     std::int64_t m_time = 0;
+    std::int64_t time() const { return live ? live() : m_time; }
     ComboBox *m_mask, *m_calm;
     CheckBox *m_parts[4];
     QWidget *m_more;

@@ -464,7 +464,7 @@ std::string SoundTab::signature() const {
         for (const auto &id : m_pick.clips) if (const auto c = m_project.get<core::Clip>(id)) { channels = channels || c->channels != core::Channels::Both; if (const auto t = m_project.get<core::Track>(c->track)) s += t->locked ? "L" : "l"; }
         if (channels) s += "c";
         kind();
-        if (const auto c = m_project.get<core::Clip>(m_pick.clips.front())) { s += c->id.text() + c->media.text(); chain(c->sounds); if (const auto m = m_project.get<core::Media>(c->media)) if (const auto i = m_inside.find(m->path); i != m_inside.end()) s += "s" + std::to_string(i->second.names.size()); }
+        if (const auto c = m_project.get<core::Clip>(m_pick.clips.front())) { s += c->id.text() + c->media.text(); if (const auto m = m_project.get<core::Media>(c->media)) s += m->name; chain(c->sounds); if (const auto m = m_project.get<core::Media>(c->media)) if (const auto i = m_inside.find(m->path); i != m_inside.end()) s += "s" + std::to_string(i->second.names.size()); }
     } else if (m_pick.what == core::SoundPick::Track) {
         if (const auto t = m_project.get<core::Track>(m_pick.track)) {
             s += t->id.text() + (t->locked ? "L" : "l");
@@ -832,6 +832,7 @@ void SoundTab::effects(QBoxLayout *v, const core::Id &owner) {
         row->onRetry = [this, owner, id] { if (onRetry) onRetry(owner, id); };
         const auto turn = [change, id] { change("step.fx.toggle", [&](core::SoundChain &x) { if (auto *s = core::soundOf(x, id)) s->on = !s->on; }); };
         connect(row->onOff(), &QAbstractButton::clicked, this, turn);
+        m_fill.push_back([this, row, owner, id] { for (const auto &x : core::chainOf(m_project, owner)) if (x.id == id && row->onOff()->isChecked() != x.on) { row->onOff()->setChecked(x.on); row->update(); } });
         row->onMove = [change, id, i, n = int(chain.size())](int by) { change("step.fx.order", [&](core::SoundChain &x) { core::moveSound(x, id, qBound(0, i + by, n - 1)); }); };
         const auto drop = [change, id] { change("step.fx.drop", [&](core::SoundChain &x) { core::dropSound(x, id); }); };
         row->onDrop = drop;

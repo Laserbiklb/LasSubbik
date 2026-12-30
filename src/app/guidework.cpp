@@ -75,9 +75,18 @@ void MainWindow::tryGuide(int chapter) {
             w = guideTarget(this, c.targets);
         }
         if (!w) return openGuide(chapter);
+        if (!w->isEnabled() && c.tab == u"subs" && m_timeline->picked().empty()) {      // панель надписи ждёт надпись — берём первую
+            const core::Cue *first = nullptr;
+            m_workspace->project().each<core::Cue>([&](const core::Cue &x) { if (!first || x.start < first->start) first = &x; });
+            if (first) {
+                m_timeline->setPicked({first->id});
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                if (QWidget *again = guideTarget(this, c.targets)) w = again;
+            }
+        }
         if (!w->isEnabled()) {                                  // показывать на кнопку, которую не нажать, незачем
             openGuide(chapter);
-            return void(m_messages->show(core::MessageKind::Info, tx("guide.not.now"), c.targets.contains(QStringLiteral("Перевести")) ? tx("guide.no.subs") : QString()));
+            return void(m_messages->show(core::MessageKind::Info, tx("guide.not.now"), c.tab == u"subs" && !m_workspace->project().table(core::Kind::Cue).size() ? tx("guide.no.subs") : QString()));
         }
         m_light = new GuideLight(this, w, c.head, c.text);
         m_light->onBack = [this, chapter] { openGuide(chapter); };

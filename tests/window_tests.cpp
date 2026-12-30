@@ -95,7 +95,8 @@ static QRect inWindow(MainWindow &w, QWidget *p) { return {p->mapTo(&w, QPoint()
 static QRect expected(MainWindow &w, Panel p) {
     const auto o = core::layout({w.width(), w.height(), true, true, true, true, 0});
     const core::Rect r = p == Panel::Left ? o.left : p == Panel::Right ? o.right : p == Panel::Preview ? o.preview : o.timeline;
-    return {r.x, r.y, r.w, r.h};
+    const QRect all(r.x, r.y, r.w, r.h);
+    return p == Panel::Preview ? all.adjusted(10, 0, -10, -8) : all;      // вокруг кадра поле
 }
 
 // Экран вмещает окно 1366×768 — при крупном масштабе Windows нет, тогда проверяем во всю высоту экрана
@@ -183,7 +184,7 @@ template <class F> static bool came(F f) {
 
 static void layoutAndTabs(MainWindow &w) {
     if (w.size() == QSize(1366, 768)) {
-        CHECK(inWindow(w, w.panel(Panel::Preview)) == QRect(300, 40, 766, 431));
+        CHECK(inWindow(w, w.panel(Panel::Preview)) == QRect(310, 40, 746, 423));
         CHECK(inWindow(w, w.panel(Panel::Timeline)) == QRect(0, 471, 1366, 275));
         CHECK(w.hintBar()->geometry() == QRect(0, 746, 1366, 22));
     }
@@ -250,7 +251,7 @@ static void panels(MainWindow &w) {
     for (int i = 0; i < kPanels; ++i) {
         const Panel p = Panel(i);
         const QRect before = inWindow(w, w.panel(p));
-        CHECK(w.home(p) == before);
+        CHECK(w.home(p) == (p == Panel::Preview ? before.adjusted(-10, 0, 10, 8) : before));
         const QPoint top_ = w.panel(p)->mapToGlobal(QPoint(before.width() / 2, 2));
         if (w.panelTopAt(top_) != i) std::printf("   панель %d, а под мышью %d, %s\n", i, w.panelTopAt(top_), QApplication::widgetAt(top_) ? QApplication::widgetAt(top_)->metaObject()->className() : "ничего");
         CHECK(w.panelTopAt(top_) == i);
@@ -265,7 +266,7 @@ static void panels(MainWindow &w) {
         CHECK(hit(f, 100, 15) == HTCAPTION && hit(f, f.width() - 10, 15) == HTCLOSE);
         save(f, qPrintable(QString("float%1").arg(i)));
         save(w, qPrintable(QString("without%1").arg(i)));
-        CHECK(w.home(p) == before);
+        CHECK(w.home(p) == (p == Panel::Preview ? before.adjusted(-10, 0, 10, 8) : before));
         ncClick(f, HTCLOSE);  // крестик возвращает на место
         CHECK(!w.floating(p) && inWindow(w, w.panel(p)) == before && w.panel(p)->isVisible());
         w.setPanelVisible(p, false);

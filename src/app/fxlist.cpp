@@ -28,7 +28,14 @@ const std::vector<Fx> &kinds() {
 const Fx *fxOf(const QString &key) { for (const Fx &f : kinds()) if (key == QLatin1StringView(f.key)) return &f; return nullptr; }
 int strokeKey(const QString &key) { return key.startsWith(u"stroke") && key.size() > 6 ? key.mid(6).toInt() : -1; }
 bool isOn(const core::CueStyle &s, const Fx &f) { return f.on ? s.*f.on : s.wear > 0; }
-void turn(core::CueStyle &s, const Fx &f, bool on) { if (f.on) s.*f.on = on; else if (on != (s.wear > 0)) s.wear = on ? 35 : 0; }
+void turn(core::CueStyle &s, const Fx &f, bool on) { if (f.on) s.*f.on = on; else if (on != (s.wear > 0)) {
+        // Отдельного выключателя у потёртости нет: её число ждёт в kept — «wear=70»
+        double was = 35;
+        for (auto i = s.kept.begin(); i != s.kept.end();) if (i->starts_with("wear=")) { was = std::clamp(std::atof(i->c_str() + 5), 1., 100.); i = s.kept.erase(i); } else ++i;
+        if (!on) { char now[24]; std::snprintf(now, sizeof now, "wear=%d", int(std::lround(s.wear))); s.kept.insert(now); }
+        s.wear = on ? was : 0;
+    }
+}
 bool inList(const core::CueStyle &s, const Fx &f) { return isOn(s, f) || s.kept.contains(f.key); }
 std::vector<int> strokes(const core::CueStyle &s) { std::vector<int> r; for (int i = 0; i < core::strokeCount(s); ++i) if (const core::Outline &o = *core::strokeAt(s, i); o.on || o.kept) r.push_back(i); return r; }
 QString strokeTitle(const std::vector<int> &all, int i) {
@@ -216,6 +223,7 @@ void ProCue::removeFx(const QString &key) {
             for (const std::string &r : f->rows) core::setCueValue(s, r, core::cueValue(usual, r));
             turn(s, *f, false);
             s.kept.erase(f->key);
+            if (!f->on) std::erase_if(s.kept, [](const std::string &k) { return k.starts_with("wear="); });      // убрали совсем
         });
     });
     std::vector<int> now = strokes(style());
@@ -244,7 +252,7 @@ QList<MenuItem> ProCue::fxMenu() {
 
 void ProCue::figure(QHBoxLayout *h, const QString &name, const std::string &row, const char *title, const QString &unit, std::function<double &(core::CueStyle &)> at) {
     const core::Limits l = core::cueLimits(row);
-    auto *f = new NumberField(name, 0, l.min, l.max, 1);
+    auto *f = new NumberField(name, 0, row == "wear" ? 1 : l.min, l.max, 1);      // ноль убрал бы потёртость из списка: для этого есть глазик
     f->setUnit(unit);
     f->setFixedSize(50, 28);
     { core::CueStyle usual; f->setUsual(core::strokeOfName(row) >= 0 ? 4 : at(usual)); }
@@ -312,7 +320,9 @@ void ProCue::adorn(QBoxLayout *v) {
         s->setCheckable(true);
         s->setChecked(on);
         // Состав панели меняется, а выключатель в ней — поэтому не из его же нажатия
-        connect(s, &QAbstractButton::clicked, this, [this, key, on] { QMetaObject::invokeMethod(this, [this, key, on] { turnFx(key, !on); }, Qt::QueuedConnection); });
+        connect(s, &QAbstractButton::clicked, this, [this, key](bool now) { QMetaObject::invokeMethod(this, [this, key, now] { turnFx(key, now); }, Qt::QueuedConnection); });
+        // Отказали или отменили — глазик снова показывает, как есть
+        m_fill.push_back([this, s, key] { const S now = style(); const int i = strokeKey(key); const Fx *f = fxOf(key); s->setChecked(i >= 0 ? i < core::strokeCount(now) && core::strokeAt(now, i)->on : f && isOn(now, *f)); });
         h->addWidget(s);
         const auto flip = [this, section, wide] { QMetaObject::invokeMethod(this, [this, section, wide] { openSection(section, !wide); }, Qt::QueuedConnection); };
         auto *words = new Turn(name, wide, false), *arrow = new Turn(name, wide, true);

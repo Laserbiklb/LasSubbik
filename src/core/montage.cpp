@@ -490,6 +490,7 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
         const int type = was_ ? was_->type : int(TrackType::Video);
         const auto fits = [&](const TrackRow &row) {
             if (row.track->type != type || row.track->locked || used.contains(row.track->id)) return false;
+            if (!row.track->visible && type != int(TrackType::Audio) && !(row.track->id == from)) return false;       // на скрытой копию не увидеть
             for (const Piece &x : byTrack[from]) { const std::size_t i = row.from(std::max<std::int64_t>(0, snapped(g, x.start + by, exact))); if (i < row.bars.size() && row.bars[i].start < x.end + by + (exact ? 0 : g.time(1) / 2)) return false; }
             return true;
         };

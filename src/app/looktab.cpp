@@ -217,7 +217,12 @@ private:
 void LookTab::lettersChanged() {
     const CueField *f = field ? field() : nullptr;
     const bool some = f && f->textCursor().hasSelection(), part = some && f->textCursor().selectionEnd() - f->textCursor().selectionStart() < f->toPlainText().size();
-    if (some == m_lettersSome && part == m_lettersPart) { if (m_lettersOn) fill(); return; }
+    if (some == m_lettersSome && part == m_lettersPart) {
+        if (!m_lettersOn || !m_body) return;
+        // Выделение растёт влево — первая буква другая, и оформление у неё своё
+        if (const QString s = shape(); s != m_shape) { m_shape = s; buildRight(); } else fill();
+        return;
+    }
     // Выделили часть — панель сразу о ней. Выделено всё, как при открытии поля, — вид пока у всей реплики
     if (part != m_lettersPart || !some) m_lettersOn = part;
     if (some && placed && placed()) m_lettersOn = true;        // прямо в надписи всё сразу выделяет только сам человек

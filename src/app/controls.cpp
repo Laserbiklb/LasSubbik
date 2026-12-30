@@ -164,7 +164,7 @@ Button::Paint Button::paint(bool h, bool d) const {
     case Stop: bg = d ? QColor(0xb1, 0x35, 0x39) : h ? QColor(0xd6, 0x4c, 0x50) : QColor(0xc9, 0x3f, 0x43); fg = QColor(kWhite); break;
     case Play: bg = d ? QColor(0xc9, 0xc9, 0xc9) : h ? QColor(kWhite) : QColor(kText); fg = kTop; break;
     }
-    if (m_fill.isValid() && !d && !h) bg = m_fill;
+    if (m_fill.isValid() && !d) bg = h ? brighter(m_fill, 1.25) : m_fill;      // включённое остаётся включённым и под мышью
     if (m_color.isValid() && (m_kind != Tool || !isChecked())) fg = m_color;
     return {bg, fg};
 }

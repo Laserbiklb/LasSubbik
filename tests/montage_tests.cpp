@@ -101,6 +101,19 @@ static void cutting() {
     CHECK(!q.get<Clip>(C(1))->joinTo);
 }
 
+// Копия не уходит на скрытую дорожку: на видео её не увидеть
+static void hiddenLane() {
+    for (const bool seen : {true, false}) {
+        Project p;
+        const auto lane = [&](int n, bool on) { Track t; t.id = {2, std::uint64_t(n)}; t.type = int(TrackType::Image); t.order = n; t.visible = on; p.put(t); return t.id; };
+        const Id high = lane(1, seen), low = lane(2, true);
+        Clip c; c.id = {3, 1}; c.track = low; c.length = sec(2); p.put(c);
+        const Pasted d = duplicate(p, {c.id});
+        CHECK(d.pieces.size() == 1);
+        for (const Id &id : d.pieces) CHECK((d.project.get<Clip>(id)->track == high) == seen);
+    }
+}
+
 // Дырка закрывается, только если над ней и под ней ничего чужого; остальное удаление не трогает
 static void neighbours() {
     const Project full = base();
@@ -308,7 +321,7 @@ int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    cutting(); neighbours(); erasing(); rippling(); clipboard(); groups(); chaos();
+    cutting(); hiddenLane(); neighbours(); erasing(); rippling(); clipboard(); groups(); chaos();
     std::printf("Разрез и сдвиг: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

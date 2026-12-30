@@ -166,8 +166,8 @@ BindBox::BindBox(QWidget *parent) : QWidget(parent) {
         MenuItem no;
         no.text = tx("bind.no");
         no.checked = !now.any;
-        no.run = [this] { follow(onEdit, m_ids, {}, m_time); };
-        return QList<MenuItem>{no} << leadItems(m_project, m_ids, m_time, now.mask, [this](const core::Id &mask) { follow(onEdit, m_ids, mask, m_time); });
+        no.run = [this] { follow(onEdit, m_ids, {}, time()); };
+        return QList<MenuItem>{no} << leadItems(m_project, m_ids, time(), now.mask, [this](const core::Id &mask) { follow(onEdit, m_ids, mask, time()); });
     };
     m_mask->onStep = [](int) {};                               // список не свой: стрелками маску не сменить нечаянно
     row(v, tx("pro.stick"))->addWidget(m_mask, 1);

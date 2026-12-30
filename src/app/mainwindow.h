@@ -589,6 +589,7 @@ private:
     std::optional<std::pair<core::PresetKind, core::Json>> m_presetCopied;
     bool m_lookPicture = false;                                // скопировано с картинки
     std::optional<std::pair<core::Picked, std::int64_t>> m_heldOn;      // что взяли мышью на видео и где стоял курсор времени
+    QTimer m_panelLate;
     QElapsedTimer m_panelAt;                   // когда панель обновлялась во время тяги
     class VideoText *m_videoText = nullptr;
     QMetaObject::Connection m_textFocus;
@@ -740,7 +741,8 @@ private:
     bool cancelDecor();
     std::optional<QCursor> overDecor(const QPointF &px, Qt::KeyboardModifiers k);
     bool menuDecor(const QPointF &px, const QPoint &global);
-    void inkMenu(const QPoint &global);
+    void inkMenu(const core::Id &id, const QPoint &global);
+    bool shiftClips(core::Project &p, int dx, int dy, bool &pictures);
     enum class CutCan { No, Cut, Return, Busy, Locked };
     CutCan cutCan() const;                     // «Убрать фон» у выделенных картинок
     MenuItem cutItem();

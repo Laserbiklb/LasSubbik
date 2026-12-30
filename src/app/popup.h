@@ -32,6 +32,7 @@ protected:
     void mousePressEvent(QMouseEvent *e) override;
     void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;
+    bool m_plain = false;                      // исчезнуть сразу, без следа: сейчас будет снимок экрана
     QPoint m_from;                             // откуда подъезжает, когда появляется
     QPointer<QWidget> m_opener;                // какая кнопка открыла
     qreal m_radius = 8;
@@ -100,6 +101,7 @@ private:
     QPointer<Menu> m_sub, m_parentMenu;
     void scrollTo(int y);
     QPoint m_openAt;                           // где была мышь, когда меню открылось
+    QPoint m_home;                             // куда поставлено
     int m_current = -1, m_subOf = -1, m_minWidth = 0, m_timer = 0, m_scroll = 0, m_most = 0;
     bool m_armed = false;
     bool m_checks = false;

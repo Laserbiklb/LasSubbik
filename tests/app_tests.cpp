@@ -993,6 +993,25 @@ static void picturePanel(const QDir &d) {
     type("Потёртость", 35);
     CHECK(look().innerGlow && look().innerShadow && look().bevel && look().volume && look().blend == 1 && look().wear == 35);
     shot("ProPic-эффекты", 700);
+    // Потёртость выключена и включена — число прежнее; отказ не путает глазик
+    if (auto *eye = a.control<Switch>("Потёртость")) {
+        eye->click(); settle();
+        CHECK(look().wear == 0 && a.control<Switch>("Потёртость") && !a.control<Switch>("Потёртость")->isChecked());
+        a.control<Switch>("Потёртость")->click(); settle();
+        CHECK(look().wear == 35 && a.control<Switch>("Потёртость")->isChecked());
+        a.refuse = [] { return true; };
+        a.control<Switch>("Потёртость")->click(); settle();
+        CHECK(look().wear == 35 && a.control<Switch>("Потёртость")->isChecked());
+        a.refuse = nullptr;
+        a.control<Switch>("Потёртость")->click(); settle();
+        CHECK(look().wear == 0);
+        a.control<Switch>("Потёртость")->click(); settle();
+        type("Потёртость", 70);
+        a.control<Switch>("Потёртость")->click(); settle();
+        a.control<Switch>("Потёртость")->click(); settle();
+        CHECK(look().wear == 70);
+        type("Потёртость", 35);
+    } else CHECK(!"потёртость");
     // Ромб оформления: ключ у клипа, правка идёт в него; курсор мимо — слово об этом
     CHECK(gem("Потёртость") && gem("Потёртость")->mark() == KeyMark::None);
     gem("Потёртость")->click(); settle();
@@ -1256,7 +1275,7 @@ static void decorPanel(const QDir &d) {
         }
         TabPlate plate(tabs, &top);
         plate.setGeometry(300, 0, x - 300, 40);
-        for (const int wide : {1366, 1120, 1000, 900}) {
+        for (const int wide : {1366, 1120, 1000, 900, 870, 800, 690, 600, 530}) {
             top.resize(wide, 90);
             tools.setGeometry(0, 42, wide, 48);
             top.show();
@@ -1272,8 +1291,10 @@ static void decorPanel(const QDir &d) {
             // Длина ролика справа от пуска ни на что не налезает
             for (QWidget *one : all) if (dynamic_cast<Label *>(one) && one->isVisibleTo(&tools) && one->x() > wide / 3) {
                 const QRect said(one->x(), one->y(), 66, one->height());
-                for (QWidget *b : all) if (dynamic_cast<Slider *>(b) && b->isVisibleTo(&tools)) CHECK(!said.intersects(b->geometry()));
+                for (QWidget *b : all) if ((dynamic_cast<Slider *>(b) || dynamic_cast<ComboBox *>(b)) && b->isVisibleTo(&tools)) CHECK(!said.intersects(b->geometry()));
             }
+            // Списки и ползунки не закрывают ни пуск, ни соседей
+            for (QWidget *one : all) for (QWidget *b : all) if (one != b && (dynamic_cast<ComboBox *>(one) || dynamic_cast<Slider *>(one)) && !dynamic_cast<Label *>(b) && one->isVisibleTo(&tools) && b->isVisibleTo(&tools)) CHECK(!one->geometry().intersects(b->geometry()));
         }
     }
 

@@ -60,7 +60,6 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
     const auto &doc = w.workspace().session().doc;
     const auto title = [&] { const auto &x = doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
     const auto masks = [&] { std::vector<std::shared_ptr<const Mask>> r; now().each<Mask>([&](const Mask &d) { r.push_back(now().get<Mask>(d.id)); }); return r; };
-    const auto toasts = [&] { QStringList r; for (const auto &m : w.messages().center().history()) r << QString::fromStdU32String(m.title); return r; };
     // Точка кадра в долях — в окне просмотра
     const auto spot = [&](double x, double y) { const Rect f = pl.frameRect(); const double k = w.preview()->devicePixelRatioF(); return QPoint(qRound((f.x + x * f.w) / k), qRound((f.y + y * f.h) / k)); };
     const auto send = [&](QEvent::Type t, QPoint at, Qt::MouseButton b = Qt::LeftButton, Qt::KeyboardModifiers k = {}) {

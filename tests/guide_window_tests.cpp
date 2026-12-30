@@ -134,7 +134,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     for (int i = 0; i < 14; ++i) {
         w.openGuide(i);
         w.guide()->tryButton()->click();
-        if (i == 4) { CHECK(until([&] { return w.guide() && !w.guideLight(); })); QTest::qWait(60); w.guide()->close(); CHECK(until([&] { return !w.guide(); })); continue; }      // «Перевести» без реплик серая: на неё не показывают, гайд остаётся
+        if (i == 4 || i == 6 || i == 7) { CHECK(until([&] { return w.guide() && !w.guideLight(); })); QTest::qWait(60); w.guide()->close(); CHECK(until([&] { return !w.guide(); })); continue; }      // «Перевести» без реплик серая: на неё не показывают, гайд остаётся
         const bool lit = until([&] { return w.guideLight() && w.guideLight()->isVisible(); }, 3000);
         if (!lit) std::printf("    не нашлась кнопка главы %d\n", i + 1);
         CHECK(lit);
@@ -473,7 +473,7 @@ static void photos(MainWindow &w, Settings &, const QString &to, const QString &
     w.timeline()->setPicked({cues[1]});
     shot(6, {0, 40});
     shot(7, {766, 40});
-    press("Появление");
+    press("Анимация");
     shot(8, {620, 40});
     for (QWidget *o : QApplication::topLevelWidgets()) if (o != &w && o->isVisible()) o->close();
     rest(60);

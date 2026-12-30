@@ -281,7 +281,7 @@ QList<MenuItem> MainWindow::cueMenu(const core::Id &id) {
     l.last().hint = tx("cue.split.tip");
     item("cue.join", open && core::nextCue(p, id) ? std::function<void()>([this, id] { joinCue(id); }) : nullptr);
     item("menu.duplicate", open ? std::function<void()>([this] { m_timeline->duplicateMarked(); }) : nullptr);
-    item("menu.delete", open ? std::function<void()>([this] { m_timeline->eraseMarked(); }) : nullptr);
+    item("menu.delete", open ? std::function<void()>([this] { m_timeline->erasePicked(); }) : nullptr);
     return l;
 }
 

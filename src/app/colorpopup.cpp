@@ -177,7 +177,9 @@ void ColorPopup::pipette() {
     // Окна, из которых открыли цвет, тоже уходят: иначе щелчок по экрану достался бы им и закрыл их вместе с этим
     QList<QPointer<Popup>> over;
     for (QWidget *w = parentWidget(); w; w = w->parentWidget()) if (auto *p = dynamic_cast<Popup *>(w); p && p->isVisible()) over.prepend(p);
+    m_plain = true;
     hide();
+    m_plain = false;
     for (qsizetype i = over.size(); i-- > 0;) over[i]->setAside(true);
     // Окно успевает исчезнуть с экрана, и только потом — снимок
     QTimer::singleShot(150, this, [this, over] {

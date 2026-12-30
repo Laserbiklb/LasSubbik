@@ -374,7 +374,7 @@ CueEditor::CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bo
         void paintEvent(QPaintEvent *) override {
             QPainter p(this);
             p.setRenderHint(QPainter::Antialiasing);
-            if (hot() || down()) round(p, rect(), 4, QColor(0x2c, 0x43, 0x6a));
+            if (hot() || down()) round(p, rect(), 4, QColor(0x3d, 0x4e, 0x6e));
             const double name = std::min(textWidth(m_e->m_name, inter(12.5)), width() - 6. - 13 - 4 - 13 - 2);
             const double x = width() - 2 - 13 - 4 - name;
             const QRectF dot(x - 13, height() / 2. - 3.5, 7, 7);
@@ -487,6 +487,6 @@ void CueEditor::paintEvent(QPaintEvent *) {
     innerLine(p, m_field->geometry(), 5, 1.5, QColor(kAccent));
     const QColor gray(0xb3, 0xc6, 0xe8);
     if (!m_original.isEmpty()) theme::text(p, QRectF(kSide + 2, m_field->geometry().bottom() + 1 + kGap, width() - 2 * kSide - 4, kSmallLine), Qt::AlignLeft | Qt::AlignVCenter, m_original, inter(12), gray, true);
-    if (m_video) { innerLine(p, rect(), 6, 1, QColor(0x2f, 0x4d, 0x7d)); return; }
+    if (m_video) { innerLine(p, rect(), 6, 1, QColor(0x4a, 0x60, 0x88)); return; }
     theme::text(p, QRectF(kSide + 88, height() - kSide - kRow, 17, kRow), Qt::AlignCenter, QStringLiteral("–"), inter(12.5), gray);
 }

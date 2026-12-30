@@ -229,6 +229,7 @@ void ProCue::shaped(QBoxLayout *v) {
 // Строкой рядом с местом: на виду, без своего раздела
 void ProCue::stick(QBoxLayout *v) {
     m_bind = new BindBox;
+    m_bind->live = [this] { return place().time; };
     m_bind->onEdit = [this](const char *title, const std::function<void(core::Project &)> &f, const char *said) { if (onBind) onBind(title, f, said); };
     m_fill.push_back([this] { if (m_bind) m_bind->show(m_project, {m_picked.begin(), m_picked.end()}, place().time); });
     v->addWidget(m_bind);

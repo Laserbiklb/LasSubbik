@@ -60,10 +60,19 @@ void MainWindow::makePro() {
     pickCube = [this] { return QFileDialog::getOpenFileName(this, tx("vfx.cube.pick"), m_settings.value(QStringLiteral("cubeFolder")).toString(), tx("vfx.cube.filter") + QStringLiteral(" (*.cube);;") + tx("import.filter.any") + QStringLiteral(" (*)")); };
     m_pro->onReplace = [this](const core::Id &id) { replaceClip(id); };
     pickReplace = [this](const QString &was) { return QFileDialog::getOpenFileName(this, tx(fileimport::kindOf(was) == fileimport::Kind::Image ? "pro.replace.pick.picture" : "pro.replace.pick"), QFileInfo(was).path(), fileimport::kindOf(was) == fileimport::Kind::Image ? fileimport::imageFilter() : fileimport::videoFilter()); };
+    m_pro->live_ = [this] { return m_player->place(); };
+    m_panelLate.setSingleShot(true);
+    connect(&m_panelLate, &QTimer::timeout, this, [this] {
+        if (m_tab != Tab::Decor || previewFull() || m_caption || (m_press && m_press->drag) || m_player->showing()) return;
+        m_pro->setTime(m_player->place());
+        showGrips(m_workspace->project());
+    });
     connect(m_player, &Player::moved, this, [this] {
         if (previewFull() || m_player->showing()) return;      // показ правки рисует рамки сам, по новому проекту
         if (m_tab == Tab::Subs && !m_caption) { if (m_look) m_look->timeMoved(); return showGrips(m_workspace->project()); }
-        if (m_tab != Tab::Decor || m_caption || (m_press && m_press->drag) || restPanel()) return;
+        if (m_tab != Tab::Decor || m_caption || (m_press && m_press->drag)) return;
+        if (restPanel()) return m_panelLate.start(70);         // чаще не нужно, но последнее время панель узнает
+        m_panelLate.stop();
         m_pro->setTime(m_player->place());
         showGrips(m_workspace->project());
     });
@@ -214,6 +223,7 @@ void MainWindow::showPro() {
 void MainWindow::setEach(bool on) {
     m_autokey = on;
     m_timeline->strip()->setKeys(on);
+    showWorks();
     m_pro->refresh();
     if (m_look) m_look->refresh();
 }
@@ -222,7 +232,9 @@ void MainWindow::setEach(bool on) {
 core::Id MainWindow::gripClip() const {
     if (m_pencil) return {};
     if (m_tab != Tab::Decor || !m_decor || m_decor->what() != DecorTab::What::Clips) return {};
-    if (m_gripOf && m_timeline->picked().contains(m_gripOf) && ((m_pro->clips().size() == 1 && m_pro->clips().front() == m_gripOf) || (m_pro->images().size() == 1 && m_pro->images().front() == m_gripOf))) return m_gripOf;
+    // Взяли мышью — рамка у него, даже если вместе с ним выделено соединённое
+    if (m_gripOf && m_timeline->picked().contains(m_gripOf)) if (const auto c = m_workspace->project().get<core::Clip>(m_gripOf))
+        if (const auto t = m_workspace->project().get<core::Track>(c->track); t && (t->type == int(core::TrackType::Video) || t->type == int(core::TrackType::Image))) return m_gripOf;
     if (m_pro->clips().size() == 1) return m_pro->clips().front();
     if (m_pro->clips().empty() && m_pro->images().size() == 1) return m_pro->images().front();
     return {};
@@ -397,25 +409,34 @@ void MainWindow::dropFrame(const QPointF &px) {
     const std::int64_t at = m_player->place();
     if (!was || !now || core::placementAt(*was, at) == core::placementAt(*now, at)) { m_player->showLive(m_workspace->project(), m_player->cursor()); showDecor(); return showPro(); }
     using H = core::GripHit;
-    const bool picture = m_pro->onPictures();
+    const auto lane = m_workspace->project().get<core::Track>(was->track);
+    const bool picture = lane && lane->type == int(core::TrackType::Image);
     if (!m_workspace->edit(press->drag->now(), tx(press->hit.what == H::Corner ? (picture ? "step.picture.size" : "step.video.size") : press->hit.what == H::Turn ? (picture ? "step.picture.turn" : "step.video.turn") : picture ? "step.picture.place" : "step.video.place"))) { showPro(); showDecor(); }
 }
 
-bool MainWindow::nudgeClip(int dx, int dy, bool repeat) {
-    if (m_tab != Tab::Decor || previewFull() || m_player->empty() || m_player->recording()) return false;
-    core::Project p = m_workspace->project();
+// Видео и картинки из выделения — на dx, dy; pictures — двигались только картинки
+bool MainWindow::shiftClips(core::Project &p, int dx, int dy, bool &pictures) {
     const std::int64_t at = m_player->place();
-    bool any = false, picture = true;
+    bool any = false;
+    pictures = true;
     for (const core::Id &id : m_timeline->picked()) {
         const auto c = p.get<core::Clip>(id);
         const auto t = c ? p.get<core::Track>(c->track) : nullptr;
         if (!t || t->locked || !t->visible || at < c->start || at >= c->start + c->length) continue;
         if (t->type != int(core::TrackType::Image) && t->type != int(core::TrackType::Video)) continue;
-        picture = picture && t->type == int(core::TrackType::Image);
+        pictures = pictures && t->type == int(core::TrackType::Image);
         const core::Placement now = core::placementAt(*c, at);
         core::changePlace(p, id, "place", {{now.x + dx, now.y + dy}, {}}, at, m_autokey);
         any = true;
     }
+    return any;
+}
+
+bool MainWindow::nudgeClip(int dx, int dy, bool repeat) {
+    if (m_tab != Tab::Decor || previewFull() || m_player->empty() || m_player->recording()) return false;
+    core::Project p = m_workspace->project();
+    bool picture = true;
+    const bool any = shiftClips(p, dx, dy, picture);
     if (!any || m_voice->refuse()) return any;
     if (m_player->playing()) m_player->pause();
     if (!repeat) ++m_nudge;
@@ -428,6 +449,7 @@ bool MainWindow::nudgeMark(int dx, int dy, bool repeat) {
     core::Project p = m_workspace->project();
     core::WaterMark w = core::markOf(p);
     if (!w.on || w.text.empty()) return false;
+    if (const auto lane = p.get<core::Track>(core::kMarkTrack); lane && lane->locked) return false;
     if (w.corners) { m_hint->flash(tx("mark.moves.itself"), 5000); return true; }      // «Из угла в угол»: место выбирает программа
     if (m_voice->refuse()) return true;
     w.style.side += dx;

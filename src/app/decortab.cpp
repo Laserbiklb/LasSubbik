@@ -132,7 +132,7 @@ void MarkTab::showMark(const core::Project &p) {
     m_all = 1;
     if (const QString s = shape(); s != m_shape || !m_body) { m_shape = s; buildRight(); } else fill();
 }
-QString MarkTab::shape() const { return QStringLiteral("%1%2%3").arg(m_mark.corners ? 1 : m_whole.get<core::Mask>(core::bindFrom(m_mark.bind).mask) ? 2 : 0).arg(style().box).arg(style().glow); }
+QString MarkTab::shape() const { const auto lane = m_whole.get<core::Track>(core::kMarkTrack); return QString(lane && lane->locked ? "L" : "") + QStringLiteral("%1%2%3").arg(m_mark.corners ? 1 : m_whole.get<core::Mask>(core::bindFrom(m_mark.bind).mask) ? 2 : 0).arg(style().box).arg(style().glow); }
 void MarkTab::follow(const core::Id &mask) {
     change("step.mark.follow", [&](core::WaterMark &m) {
         core::Project p = m_whole;
@@ -310,6 +310,7 @@ void MarkTab::buildRight() {
     }
     settle();
     fill();
+    if (const auto lane = m_whole.get<core::Track>(core::kMarkTrack); lane && lane->locked) m_body->setEnabled(false);      // заперта: вид не меняется
 }
 
 // ---------------------------------------------------------------- вкладка

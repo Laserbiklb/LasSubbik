@@ -90,6 +90,7 @@ public:
     std::function<double(const core::Id &media)> shape;        // ширина на высоту; 0 — ещё не известно
     void shapesChanged() { fill(); }
     void refresh();                                            // значения заново
+    std::function<std::int64_t()> live_;                        // где курсор прямо сейчас: правка идёт на этот кадр
     class ProPicture *pictures = nullptr;                      // панель картинки — на той же странице
     bool onPictures() const { return m_shown == Shown::Pictures; }
     const std::vector<core::Id> &images() const { return m_images; }           // выбранные картинки, если видео не выбрано

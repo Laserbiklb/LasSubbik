@@ -646,7 +646,10 @@ void MainWindow::maskMenu(const QPoint &global, bool list) {
     }
     all << MenuItem::separator();
     item("menu.duplicate", open, [this] { copyAbove(); });
-    item("menu.delete", open, [this] { m_timeline->eraseMarked(); }).right = m_commands.key(QStringLiteral("delete"));
+    item("film.whole", open, [this] {
+        editMask("film.whole", [this](core::Project &q) { for (const core::Id &id : m_clean->masks()) core::wholeFilm(q, id, {.masks = tx("track.masks").toStdString()}); });
+    });
+    item("menu.delete", open, [this] { m_timeline->erasePicked(); }).right = m_commands.key(QStringLiteral("delete"));
     menu->set(all);
     menu->popupAt(global);
 }

@@ -274,12 +274,21 @@ void ToolStrip::arrange() {
         if (!m_tools[i]->isHidden()) x += wide + (i == 5 && words ? 4 : 0);
     }
     const int left = x;
+    // «1×» — 52, как в макете; «0,25×» шире, и сдвигается только масштаб слева
+    const int speed = qMax(52, 10 + int(std::ceil(textWidth(m_speed->shown(), inter()))) + 2 + 20);
+    // Места мало — прячется то, без чего легче обойтись: ползунок масштаба, громкость, длина ролика, масштаб, скорость
+    constexpr int kTime = 78;                      // «1:00:00.000» полужирным
+    bool near_ = true, volume = true, length = true, zoom = true, pace = true;
+    const auto right_ = [&] { return 10 + 28 + (volume ? 122 : 0) + (pace ? 6 + speed : 0) + (zoom ? 6 + 104 : 0) + (near_ ? 8 + 84 : 0); };
+    const auto middle = [&] { return kTime + 16 + 28 + 6 + 32 + 6 + 28 + (length ? 16 + kTime : 0); };
+    for (bool *x_ : {&near_, &volume, &length, &zoom, &pace}) if (left + 6 + middle() + 6 + right_() > w) *x_ = false;
+    m_volume->setVisible(volume);
+    m_speed->setVisible(pace);
+    m_zoom->setVisible(zoom);
+    m_near->setVisible(near_);
     // Справа: масштаб, скорость, громкость, полный экран
     x = w - 10 - 28;
     put(m_full, x, 28, 28);
-    // Места мало (таймлайн между панелями) — громкость прячется первой, длина ролика второй
-    const bool volume = w >= 860, length = w >= 760;
-    m_volume->setVisible(volume);
     m_spkX = -1;
     if (volume) {
         x -= 6 + 4 + 6 + 72;
@@ -288,22 +297,13 @@ void ToolStrip::arrange() {
         m_spkX = x;
         x -= 6 + 6;
     }
-    // «1×» — 52, как в макете; «0,25×» шире, и сдвигается только масштаб слева
-    const int speed = qMax(52, 10 + int(std::ceil(textWidth(m_speed->shown(), inter()))) + 2 + 20);
-    x -= 6 + speed;
-    put(m_speed, x, speed, 28);
-    x -= 6 + 104;
-    put(m_zoom, x, 104, 28);
-    // Ползунок приближения прячется самым первым: у поля рядом то же самое
-    m_near->setVisible(w >= 1000);
-    if (w >= 1000) { x -= 8 + 84; put(m_near, x, 84, 28); }
-    const int right = x;
-    // Посередине: время 150, назад 28, пуск 32, вперёд 28, длина 150, между ними по 6
-    int c = w / 2 - 206;
-    const int need = 70 + 10 + 6 + 28 + 6 + 32 + 6 + 28 + (length ? 6 + 10 + 70 : 0);
-    int from = c + 70;  // левый край видимой надписи времени
-    from = qMax(left + 6, qMin(from, right - 6 - need));
-    c = from - 70;
+    if (pace) { x -= 6 + speed; put(m_speed, x, speed, 28); }
+    if (zoom) { x -= 6 + 104; put(m_zoom, x, 104, 28); }
+    if (near_) { x -= 8 + 84; put(m_near, x, 84, 28); }
+    // Посередине: время, назад 28, пуск 32, вперёд 28, длина
+    int from = w / 2 - 206 + 140 - kTime;          // левый край видимой надписи времени
+    from = qMax(left + 6, qMin(from, x - 6 - middle()));
+    const int c = from - (140 - kTime);
     m_time->setGeometry(c, mid - 14, 140, 28);
     put(m_prev, c + 156, 28, 28);
     put(m_play, c + 190, 32, 32);
