@@ -2293,10 +2293,9 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     CHECK(until([&] { return title() == "Замена видео"; }));
     settle();
     CHECK(clip(film).length == sec(2) && clip(film).size == .7 && !clip(film).link && clip(sound).length == sec(4) && a.title() == "замена.mp4" && grips());
-    // Заперта: всё серое
+    // Заперта
     { core::Project q = now(); core::Track x = *q.get<core::Track>(clip(film).track); x.locked = true; q.put(x); w.workspace().edit(q, "Проба"); settle(); }
-    CHECK(a.control<NumberField>("Размер"));
-    CHECK(a.control<NumberField>("Размер") && !a.control<NumberField>("Размер")->isEnabled());
+    CHECK(t.picked().empty() && !a.control<NumberField>("Размер"));       // запертое снимается с выделения, настраивать нечего
     if (const auto g = grips()) std::printf("рамка у запертого: ручки %d, ещё %d, квадратов %d\n", g->handles, int(g->more.size()), int(g->squares.size()));
     CHECK(!grips());
     CHECK(engine.error().empty());
@@ -2877,6 +2876,8 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         QTest::qWait(30);                                      // панель собралась заново: теперь она о буквах
         CHECK(w.look()->control<ComboBox>("Жирный и курсив") && w.look()->control<ComboBox>("Жирный и курсив")->current() == 3);
         if (auto *weight = w.look()->control<ComboBox>("Жирный и курсив")) weight->setCurrent(2);          // реплика жирная вся, эти буквы — нет
+        const auto step1 = pos();                              // вид букв из панели — свой шаг, и поле о нём знает
+        CHECK(step1 == step0 + 1 && text(0).at(std::string("Первая ").size()).thin && e->field()->rich() == text(0));
         CHECK(!e->field()->marked(CueField::Bold) && e->field()->marked(CueField::Italic) && list.editor() == e && e->field()->hasFocus() && e->field()->textCursor().selectedText() == "реплика");
         QTest::mouseClick(e, Qt::LeftButton, {}, QPoint(e->width() - 3, e->height() - 3));
         CHECK(list.editor() == e && e->field()->hasFocus());
@@ -2890,7 +2891,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         CHECK(shown > 300);
         QTest::keyClick(e->field(), Qt::Key_End);
         type(e->field(), " и ещё слова");
-        CHECK(white() > shown * 1.3 && pos() == step0);
+        CHECK(white() > shown * 1.3 && pos() == step1);
         for (int i = 0; i < 12; ++i) QTest::keyClick(e->field(), Qt::Key_Backspace);
         CHECK(std::abs(white() - shown) < 20);
         QTest::keyClick(e->field(), Qt::Key_End);
@@ -2901,7 +2902,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         CHECK(list.rectAt(0).height() > 110);
         QTest::keyClick(e->field(), Qt::Key_Return);
         QTest::qWait(60);
-        CHECK(!list.editor() && pos() == step0 + 1 && title() == "Текст реплики" && text(0).text == "Первая реплика <b>\nдве" && list.hasFocus());
+        CHECK(!list.editor() && pos() == step1 + 1 && title() == "Текст реплики" && text(0).text == "Первая реплика <b>\nдве" && list.hasFocus());
         const core::WordLook k = text(0).at(std::string("Первая ").size());
         CHECK(k.thin && k.italic && k.back == "#ffe14d" && k.size == 150 && !text(0).at(0).thin);
         CHECK(w.hintBar()->shown() != "");
@@ -2910,20 +2911,20 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         QTest::qWait(30);
         CHECK(list.editor());
         if (list.editor()) QTest::keyClick(list.editor()->field(), Qt::Key_Return);
-        CHECK(pos() == step0 + 1);
+        CHECK(pos() == step1 + 1);
         list.edit(list.idAt(0));
         type(list.editor()->field(), "новое");
         QTest::keyClick(list.editor()->field(), Qt::Key_Escape);
-        CHECK(pos() == step0 + 1 && !list.editor());
+        CHECK(pos() == step1 + 1 && !list.editor());
         list.edit(list.idAt(0));
         QTest::keyClick(list.editor()->field(), Qt::Key_Delete);
         QTest::keyClick(list.editor()->field(), Qt::Key_Return);
-        CHECK(pos() == step0 + 1 && text(0).text.starts_with("Первая"));
+        CHECK(pos() == step1 + 1 && text(0).text.starts_with("Первая"));
         // Tab — записать и к следующей; щелчок по другой строке тоже записывает
         list.edit(list.idAt(0));
         type(list.editor()->field(), "Раз");
         QTest::keyClick(list.editor()->field(), Qt::Key_Tab);
-        CHECK(text(0).text == "Раз" && !list.editor() && list.current() == list.idAt(1) && pos() == step0 + 2);
+        CHECK(text(0).text == "Раз" && !list.editor() && list.current() == list.idAt(1) && pos() == step1 + 2);
         list.edit(list.idAt(0));
         type(list.editor()->field(), "Два");
         QTest::qWait(30);
@@ -3786,7 +3787,17 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         CHECK(doc.state().pos == step0 + 1 && title() == "Появление надписи" && style(one).in == int(E::Up) && style(two).in == int(E::Up) && tile(a, "Всплытие")->on() && !a->tiles()[0]->on() && look.control<ComboBox>("Анимация")->shown() == "Всплытие");
         CHECK(pl.demo() && a->slider()->isEnabled());
         over(tile(a, "Всплытие"), false);
-        CHECK(until([&] { return !pl.demo(); }, 3000) && until([&] { return engineShot(*w.preview()) == still; }, 3000));       // кончилась — надпись на месте
+        CHECK(until([&] { return !pl.demo(); }, 3000));
+        QRect differs;
+        const auto rests = [&] {                               // надпись снова стоит; доли точки не в счёт
+            const QImage i = engineShot(*w.preview());
+            differs = {};
+            if (i.size() != still.size()) return false;
+            for (int y = 0; y < i.height(); ++y) for (int x = 0; x < i.width(); ++x) { const QColor a = i.pixelColor(x, y), b = still.pixelColor(x, y); if (std::max({std::abs(a.red() - b.red()), std::abs(a.green() - b.green()), std::abs(a.blue() - b.blue())}) > 12) differs |= QRect(x, y, 1, 1); }
+            return differs.isEmpty();
+        };
+        if (!until(rests, 3000)) { std::printf("после показа отличается: %d,%d %dx%d\n", differs.x(), differs.y(), differs.width(), differs.height()); saveWhole(w, "анимации_после_показа"); }
+        CHECK(rests());       // кончилась — надпись на месте
         a->field()->setValue(700);
         CHECK(style(one).inMs == 700 && title() == "Длительность анимации");
         const auto steps = doc.state().pos;

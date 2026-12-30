@@ -123,7 +123,12 @@ void MainWindow::makeSubs() {
     m_cues->onSplit = [this](const core::Id &id, std::size_t byte) { splitCue(id, byte); };
     m_cues->onBegin = [this] { finishText(true); };
     m_cues->keeps = [this](const QWidget *w) { return m_right->isAncestorOf(w); };
-    m_cues->onEditing = [this] { showLetters(); showHint(); if (!m_cues->editor()) m_hint->flash({}, 0); };      // закрыли — сообщение о правке больше не нужно
+    m_cues->onEditing = [this] {
+        // Какой реплика была, когда её открыли: иначе первую же правку вида из панели поле не заметит и запишет по-старому
+        const auto *e = m_videoText ? nullptr : m_cues->editor();
+        if (const auto c = e ? m_workspace->project().get<core::Cue>(e->id()) : nullptr) { m_typedOf = e->id(); m_typedWas = core::richOf(*c); }
+        showLetters(); showHint(); if (!m_cues->editor()) m_hint->flash({}, 0);      // закрыли — сообщение о правке больше не нужно
+    };
     m_cues->onBad = [this](const QString &s) { m_hint->flash(s); };
     m_cues->menu = [this](const core::Id &id) { return cueMenu(id); };
     m_cues->onPick = [this](const core::Picked &s, const core::Id &id) {
