@@ -108,5 +108,11 @@ if whole == 'окна':
     for scale in [part] if part else SCALES:
         line = exe('window') + ([os.path.join(shots, scale)] if shots else [])
         done.append(show(run(f'окна, масштаб {scale}', line, {'QT_SCALE_FACTOR': scale}, 480)))         # облачные машины бывают в полтора раза медленнее
+if whole == 'окна' and part in ('', SCALES[0]) and shots:
+    # Картинки гайда и окна целиком для страницы выпуска: вид поменялся — взять отсюда, в res/guide и для kartinki.py
+    gid = os.path.join(shots, 'guide')
+    os.makedirs(gid, exist_ok=True)
+    done.append(show(run('картинки гайда', exe('window') + ['--guide', os.path.join(shots, 'guide-okno')],
+                         {'QT_SCALE_FACTOR': '1.375', 'LAS_GUIDE': gid, 'LAS_PAGE': os.path.join(shots, 'guide-okna')})))
 note('notice', '\n'.join(done))
 sys.exit(1 if bad else 0)

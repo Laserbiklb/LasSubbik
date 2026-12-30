@@ -56,8 +56,12 @@ jobs:
         run: .\tools\oblako\ekran.ps1
       - name: Тесты
         run: python tools/oblako/testy.py build ${{ matrix.chast }} snimki
+      - name: Картинки гайда
+        if: matrix.chast == 'окна-1'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: kartinki-gayda, path: "snimki/guide*", retention-days: 3, if-no-files-found: ignore }
       - name: Снимки окон
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "snimki-${{ strategy.job-index }}", path: snimki, retention-days: 1, if-no-files-found: ignore }
 
@@ -88,7 +92,7 @@ jobs:
       - name: Поставить, обновить, удалить
         run: python tools/oblako/ustanovka.py out/proba snimki
       - name: Снимки
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: ustanovka-snimki, path: snimki, retention-days: 1, if-no-files-found: ignore }
       - name: Пробный установщик
