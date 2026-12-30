@@ -1328,6 +1328,7 @@
 <message id="step.person.merge"><source></source><translation>Объединение персонажей</translation></message>
 <message id="step.person.drop"><source></source><translation>Удаление персонажа</translation></message>
 <message id="cue.original"><source></source><translation>Английский текст</translation></message>
+<message id="cue.original.none"><source></source><translation>Английского текста нет — впишите</translation></message>
 <message id="cue.original.tip"><source></source><translation>На видео его не видно. С него делается повторный перевод</translation></message>
 <message id="cue.original.edit"><source></source><translation>Изменить только английский</translation></message>
 <message id="cue.original.drop"><source></source><translation>Убрать английский текст</translation></message>

@@ -329,7 +329,7 @@ static void underText(const QDir &d) {
     w.show();
     for (CueEditor *e : {&with, &bare}) { e->resize(300, e->wantedHeight()); e->show(); }
     CHECK(with.under() && with.under()->text() == "Hello there" && !with.under()->isHidden() && !with.newOriginal());
-    CHECK(bare.under()->isHidden() && !film.under() && with.wantedHeight() == bare.wantedHeight() + 32);
+    CHECK(bare.under()->isHidden() && bare.under()->placeholderText() == "Английского текста нет — впишите" && !film.under() && with.wantedHeight() == bare.wantedHeight() + 32);
     CHECK(with.grab().save(d.filePath("реплика_английский.png")));
     int resized = 0, done = -1;
     bare.onResize = [&] { ++resized; };

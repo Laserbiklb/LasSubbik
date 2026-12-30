@@ -374,8 +374,7 @@ void CueList::edit(const core::Id &id, bool time) {
     m_editor->field()->setSpelling(m_spelling);
     m_editor->who = [this] { return who ? who() : QList<MenuItem>(); };
     showWho();
-    // Английский есть хоть у одной — поле есть у всех: у остальных его можно вписать
-    if (m_look.original && std::any_of(m_rows.begin(), m_rows.end(), [](const Row &x) { return x.foreign; })) m_editor->showOriginal();
+    if (m_look.original) m_editor->showOriginal();              // и пустое: видно, что английского нет, и его можно вписать
     place();
     m_editor->show();
     bring(row);

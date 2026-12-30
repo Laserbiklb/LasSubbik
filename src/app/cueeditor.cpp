@@ -358,7 +358,7 @@ CueEditor::CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bo
     if (m_original == QString::fromStdString(c.text).trimmed().replace(u'\n', u' ')) m_original.clear();
     if (!m_video) {
         m_under = new TextField(tx("cue.original"), this);
-        m_under->setPlaceholderText(tx("cue.original"));
+        m_under->setPlaceholderText(tx("cue.original.none"));
         m_under->setToolTip(tx("cue.original.tip"));
         m_under->setMaxLength(2000);
         m_under->setText(QString::fromStdString(c.original).trimmed().replace(u'\n', u' '));
