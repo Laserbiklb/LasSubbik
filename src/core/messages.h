@@ -31,12 +31,14 @@ public:
     // Возвращает номер плашки: новой или той, что получила «×2»
     int add(Message m, std::int64_t nowMs);
     void close(int id);
+    void retext(int id, const std::u32string &text);  // «Скачано 37 %» меняется на месте, время плашки не продлевает
     void hover(int id, bool on, std::int64_t nowMs);  // мышь на плашке останавливает время
     bool tick(std::int64_t nowMs);                    // true — что-то исчезло
     std::int64_t nextEvent() const;                   // когда вызвать tick, −1 — незачем
 
     struct Shown { Message m; std::int64_t left = 0, since = 0; bool paused = false; };
     const std::vector<Shown> &visible() const { return m_shown; }
+    bool open(int id) const;                          // на экране или ждёт места
     const std::deque<Message> &history() const { return m_history; }  // новые впереди
     bool unreadErrors() const;
     void markRead();

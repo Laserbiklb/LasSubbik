@@ -42,6 +42,13 @@ fs::path packageOf(const fs::path &folder, const std::string &program, const cor
     }
     return {};
 }
+// Отличия до версии новее нынешней ещё пригодятся: программу закрыли, пока она качала остальное
+bool stillNeeded(const fs::path &file, const std::string &program, const core::Version &now) {
+    const std::string n = core::toUtf8(file.filename()), head = program + "-", tail = "-delta.nupkg";
+    if (n.size() <= head.size() + tail.size() || !n.starts_with(head) || !n.ends_with(tail)) return false;
+    const auto v = core::Version::parse(n.substr(head.size(), n.size() - head.size() - tail.size()));
+    return v && *v > now;
+}
 }  // namespace
 
 QString Updates::installed() {
@@ -90,10 +97,10 @@ void Updates::begin(bool automatic) {
         const fs::path package = core::fromUtf8(s->package);
         *there = v && *v > now && fs::exists(package, ec);
         const fs::path own = packageOf(folder(), program, now);
-        // Остаются готовая версия, нынешняя и недокачанное; прочее больше не нужно
+        // Остаются готовая версия, нынешняя, скачанные отличия и недокачанное; прочее больше не нужно
         for (fs::directory_iterator it(folder(), ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code gone;
-            if (it->path().extension() == ".nupkg" && it->path() != package && it->path() != own) fs::remove(it->path(), gone);
+            if (it->path().extension() == ".nupkg" && it->path() != package && it->path() != own && !stillNeeded(it->path(), program, now)) fs::remove(it->path(), gone);
         }
         // Обновлятор прошлые пакеты не стирает. Нужен один — нынешней версии: из него собирается следующая
         const fs::path packages = fp(root) / "packages";
@@ -183,8 +190,14 @@ void Updates::answered(const Result &r) {
     download();
 }
 
+void Updates::part(quint64 have, quint64 all) {
+    const int p = all ? int(std::min<quint64>(have, all) * 100 / all) : 0;
+    if (m_percent.exchange(p) != p) QMetaObject::invokeMethod(this, [this] { emit moved(); }, Qt::QueuedConnection);
+}
+
 void Updates::download() {
     if (!canInstall() || !m_list.full() || m_state == State::Loading || m_state == State::Queued || m_ready == m_list.version) return;
+    m_percent = 0;
     set(State::Queued);
     if (!mayLoad || mayLoad()) load();
     else m_wait.start();
@@ -192,37 +205,47 @@ void Updates::download() {
 
 void Updates::load() {
     set(State::Loading);
-    struct Got { Bad bad = Bad::None; int code = 0; fs::path package; std::string sum; };
+    struct Got { Bad bad = Bad::None; int code = 0; std::int64_t load = 0, glue = 0; };
     auto g = std::make_shared<Got>();
     background([this, g, list = m_list, net = http, o = fetch, stop = m_stop.get_token(), packages = fp(root) / "packages"] {
         std::error_code ec;
         fs::create_directories(folder(), ec);
+        const std::int64_t began = core::nowMs();
+        const core::UpdateFile *all = list.full();
+        const auto steps = list.path(now);
+        quint64 before = 0, whole = 0;
+        for (const auto *s : steps) whole += s->file.size;
         const auto get = [&](const core::RemoteFile &f, const fs::path &to) {
             std::string sum;
             if (fs::file_size(to, ec) == f.size && !ec && core::sha256File(to, sum) == Error::None && sum == f.sha256) return true;
-            const core::FetchResult r = core::fetchFile(*net, f, to, o, stop);
+            const core::FetchResult r = core::fetchFile(*net, f, to, o, stop, [&](std::uint64_t have, bool checking) { if (!checking) part(std::min(before + have, whole - 1), whole); });   // 100 — когда скачаны все
             g->code = r.code;
             g->bad = r.what == core::Fetch::Done ? Bad::None : r.what == core::Fetch::NoSpace ? Bad::NoSpace : r.what == core::Fetch::Refused ? Bad::Refused
                    : r.what == core::Fetch::BadSum ? Bad::Sign : r.what == core::Fetch::Disk ? Bad::Disk : Bad::Offline;
             return r.what == core::Fetch::Done;
         };
-        const core::UpdateFile *all = list.full();
         const fs::path target = folder() / core::fromUtf8(program + "-" + list.version.text() + "-full.nupkg");
         // Сначала отличия: в десятки раз меньше. Не склеилось — качается целиком
-        const auto steps = list.path(now);
         fs::path at = packageOf(packages, program, now);
         if (at.empty()) at = packageOf(folder(), program, now);
         bool glued = !steps.empty() && !at.empty();
         std::vector<fs::path> used;
+        const auto deltaOf = [&](const core::UpdateFile &s) { return folder() / core::fromUtf8(s.file.name); };
         for (const auto *s : steps) {
             if (!glued) break;
-            const fs::path delta = folder() / core::fromUtf8(s->file.name), next = folder() / core::fromUtf8("step-" + s->version.text() + ".nupkg");
-            if (!get(s->file, delta)) {
+            if (!get(s->file, deltaOf(*s))) {
                 if (g->bad != Bad::Refused && g->bad != Bad::Sign) return;   // нет связи или места: целиком тоже не выйдет
                 glued = false;
                 break;
             }
-            used.push_back(delta);
+            used.push_back(deltaOf(*s));
+            before += s->file.size;
+        }
+        g->load = core::nowMs() - began;
+        if (glued) part(1, 1);
+        for (const auto *s : steps) {
+            if (!glued) break;
+            const fs::path delta = deltaOf(*s), next = folder() / core::fromUtf8("step-" + s->version.text() + ".nupkg");
             fs::remove(next, ec);
             if ((o.freeSpace ? o.freeSpace(folder()) : core::freeSpace(folder())) < all->file.size * 3 + o.reserve) { g->bad = Bad::NoSpace; return; }
             glued = patch(at, delta, next, stop) && fs::file_size(next, ec) > 0 && !ec;
@@ -231,31 +254,38 @@ void Updates::load() {
             at = next;
         }
         g->bad = Bad::None;
+        g->glue = core::nowMs() - began - g->load;
         if (glued) {
             if (core::replaceFile(at, target) != Error::None) { g->bad = Bad::Disk; return; }
         } else {
             if (!steps.empty()) core::warn("update.whole");
+            before = 0;
+            whole = all->file.size;
+            part(0, whole);
+            const std::int64_t from = core::nowMs();
             if (!get(all->file, target)) return;
+            g->load += core::nowMs() - from;
+            part(1, 1);
         }
         for (const fs::path &p : used) fs::remove(p, ec);
-        if (core::sha256File(target, g->sum) != Error::None) { g->bad = Bad::Disk; return; }
-        g->package = target;
+        std::string sum;
+        if (core::sha256File(target, sum) != Error::None) { g->bad = Bad::Disk; return; }
         core::UpdateState s = core::UpdateState::load(m_data);
         s.ready = list.version.text();
         s.package = core::toUtf8(target);
-        s.sha256 = g->sum;
+        s.sha256 = sum;
         s.attempt.clear();
         if (s.save(m_data) != Error::None) g->bad = Bad::Disk;
-    }, [this, g] { loaded(g->bad, g->code, g->package, g->sum); });
+    }, [this, g] { loaded(g->bad, g->code, g->load, g->glue); });
 }
 
-void Updates::loaded(Bad bad, int code, const fs::path &, const std::string &) {
+void Updates::loaded(Bad bad, int code, std::int64_t loadMs, std::int64_t glueMs) {
     if (bad != Bad::None) {
         set(m_ready > now ? State::Ready : State::Idle);
         return fail(bad, code);
     }
     m_ready = m_list.version;
-    core::note("update.ready", {{"minor", m_ready.minor}, {"patch", m_ready.patch}});
+    core::note("update.ready", {{"minor", m_ready.minor}, {"patch", m_ready.patch}, {"load", loadMs}, {"glue", glueMs}});
     set(State::Ready);
     emit ready();
 }

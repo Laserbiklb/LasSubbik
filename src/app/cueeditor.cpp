@@ -243,6 +243,7 @@ void CueField::askSlips() {
     m_spelling->ask(this, now, [this, now](std::vector<core::Slip> s) { if (now == m_text) { m_slips = std::move(s); showSlips(); } });
 }
 void CueField::showSlips() {
+    if (toPlainText().toStdString() != m_text) return;         // текст уже другой, ответ о нём ещё впереди: места прежних ошибок к нему не подходят
     QList<QTextEdit::ExtraSelection> all;
     const int at = textCursor().position();
     for (const core::Slip &s : m_slips) {
@@ -325,7 +326,7 @@ void CueField::follow(const core::RichText &t) {
     c.setPosition(same ? positionAt(a) : std::min(was.anchor(), int(toPlainText().size())));
     c.setPosition(same ? positionAt(b) : std::min(was.position(), int(toPlainText().size())), QTextCursor::KeepAnchor);
     setTextCursor(c);
-    m_text.clear();
+    askSlips();                                                // сигналы молчали, а черты с прежним текстом стёрлись
     viewport()->update();
 }
 

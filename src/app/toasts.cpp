@@ -79,6 +79,7 @@ public:
     bool card() const { return m_card; }
     void update(const core::Message &m) {
         m_title->setText(m.count > 1 ? str(m.title) + QStringLiteral(" ×%1").arg(m.count) : str(m.title));
+        if (m_text && !m.text.empty()) m_text->setText(str(m.text));
         QWidget::update();
     }
 
@@ -230,6 +231,8 @@ int Messages::show(core::MessageKind kind, const QString &title, const QString &
 }
 
 void Messages::close(int id) { m_center.close(id); m_center.tick(ticks()); sync(); }
+void Messages::retext(int id, const QString &text) { m_center.retext(id, text.toStdU32String()); sync(); }
+bool Messages::open(int id) const { return id && m_center.open(id); }
 void Messages::run(int action) { const MessageAction a = m_actions.value(action); if (a.run) QTimer::singleShot(0, this, a.run); }
 
 void Messages::sync() {

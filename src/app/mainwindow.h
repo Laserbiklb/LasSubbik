@@ -424,7 +424,8 @@ private:
     std::weak_ptr<Listening> m_listening;     // идёт распознавание
     std::shared_ptr<neuro::Bench> m_bench;
     std::shared_ptr<neuro::SharpEye> m_eye;  // SAM 3; пусто — ещё не понадобилась
-    neuro::FormLook formLook();              // чем смотреть на один кадр: SAM 3, если скачана, и EdgeTAM за ней
+    // seen — кто ответил, когда SAM 3 не смотрела: 1 — видеокарта, 0 — процессор, −1 — никто
+    neuro::FormLook formLook(std::shared_ptr<std::atomic<int>> seen = {});   // чем смотреть на один кадр: SAM 3, если скачана, и EdgeTAM за ней
     // «Стереть» (erasework.cpp)
     struct EraseSpeed;
     std::shared_ptr<EraseSpeed> m_eraseSpeed;
@@ -910,7 +911,8 @@ private:
     qint64 m_plugTurned = 0;                  // когда крутили в прошлый раз
     int m_plugStep = 0;
     Updates *m_updates = nullptr;
-    int m_updateToast = 0;
+    int m_updateToast = 0, m_loadToast = 0;   // «готова» и «скачиваю» с процентами
+    void updateLoading();                     // показать ход или поправить его
     bool m_updateWaits = false;               // плашка «готова» ждёт конца задач
     QPointer<NewsWindow> m_news;
     QPointer<AboutWindow> m_about;

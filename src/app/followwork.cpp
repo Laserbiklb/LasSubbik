@@ -192,10 +192,14 @@ void MainWindow::needFollow(std::shared_ptr<Follow> l, const QString &button) {
     m_library->need(tx("track.need"), tx(form ? "track.need.note" : "track.need.dots"), {m_library->find(form ? "edgetam" : "tapnext")}, w);
 }
 
-neuro::FormLook MainWindow::formLook() {
+neuro::FormLook MainWindow::formLook(std::shared_ptr<std::atomic<int>> seen) {
     if (formNet) return neuro::lookWith(formNet);
-    neuro::FormLook plain = neuro::lookWith([bench = m_bench, folder = m_library->file(m_library->find("edgetam"), "")]() -> neuro::FormNet {
-        return [memory = std::make_shared<neuro::FormMemory>(bench, folder)](const std::vector<float> &x, const std::vector<neuro::FormPoint> &q, std::stop_token stop) { return memory->step(x, q, stop); };
+    neuro::FormLook plain = neuro::lookWith([seen, bench = m_bench, folder = m_library->file(m_library->find("edgetam"), "")]() -> neuro::FormNet {
+        return [seen, memory = std::make_shared<neuro::FormMemory>(bench, folder)](const std::vector<float> &x, const std::vector<neuro::FormPoint> &q, std::stop_token stop) {
+            auto y = memory->step(x, q, stop);
+            if (seen) *seen = memory->how().gpu;
+            return y;
+        };
     });
     const int best = m_library->find("sam3");
     if (m_library->item(best).state != Library::State::Ready) { m_eye.reset(); return plain; }
@@ -213,7 +217,8 @@ void MainWindow::runFollow(std::shared_ptr<Follow> l) {
     t.ask = way;
     t.text = {tx(way ? "track.task" : "object.task"), {}, tx("track.task.stop"), tx("track.task.stop.text"), tx("track.task.busy"), tx("track.task.busy.text")};
     const std::function<neuro::FormNet()> make = formNet;
-    t.work = [l, make, look = form && !way ? formLook() : neuro::FormLook{}, eye = m_eye, points = dotNet, way, form, bench = m_bench, folder = m_library->file(m_library->find(form ? "edgetam" : "tapnext"), ""), indexes = &m_player->stage().indexes(), card = m_player->stage().baker() ? m_player->stage().baker()->card() : std::nullopt](TaskControl &c) {
+    const auto seen = std::make_shared<std::atomic<int>>(-1);
+    t.work = [l, make, seen, look = form && !way ? formLook(seen) : neuro::FormLook{}, eye = m_eye, points = dotNet, way, form, bench = m_bench, folder = m_library->file(m_library->find(form ? "edgetam" : "tapnext"), ""), indexes = &m_player->stage().indexes(), card = m_player->stage().baker() ? m_player->stage().baker()->card() : std::nullopt](TaskControl &c) {
         const std::int64_t began = core::nowMs();
         try {
             // Точкам нужна вся чёткость, но больше 1920 она уже ничего не даёт
@@ -270,7 +275,7 @@ void MainWindow::runFollow(std::shared_ptr<Follow> l) {
                 l->broken = e.broken;
             } else if (const auto picture = reel.frame(l->way.from, c.stop())) l->line = neuro::findForm(*picture, neuro::formPoints(l->start, !l->mask), look, c.stop());
             else if (!c.stopped()) throw std::runtime_error("no frame");
-            l->gpu = memory->how().gpu || (look && eye && eye->looked());
+            l->gpu = memory->how().gpu || (look && (*seen >= 0 ? *seen > 0 : eye && eye->looked()));
         } catch (const neuro::Stopped &) {
         } catch (const std::exception &) { if (!c.stopped()) { l->broken = true; core::warn("follow.failed"); } }
         l->ms = core::nowMs() - began;

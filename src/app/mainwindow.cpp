@@ -1834,14 +1834,32 @@ void MainWindow::makeUpdates() {
     connect(m_updates, &Updates::latest, this, [this] { m_messages->show(MessageKind::Done, tx("update.latest").arg(QStringLiteral(LAS_VERSION))); });
     connect(m_updates, &Updates::failed, this, [this](Updates::Bad b, int code) { m_messages->show(MessageKind::Error, tx("update.bad").arg(Updates::why(b, code))); });
     connect(m_updates, &Updates::arrived, this, [this, news, version](bool, bool asks) {
-        if (asks) m_messages->show(MessageKind::Info, tx("update.arrived.size").arg(version(), sizeText(m_updates->size(), 2)), {}, {news(), {tx("update.load"), [this] { m_updates->download(); }, [this] { return m_updates->state() == Updates::State::Asking; }}}, true);
-        else m_messages->show(MessageKind::Info, tx(m_updates->canInstall() ? "update.arrived" : "update.arrived.only").arg(version()), {}, {news()});
+        if (asks) m_messages->show(MessageKind::Info, tx("update.arrived.size").arg(version(), sizeText(m_updates->size(), 2)), {}, {news(), {tx("update.load"), [this] { m_updates->download(); updateLoading(); }, [this] { return m_updates->state() == Updates::State::Asking; }}}, true);
+        else if (m_updates->canInstall()) updateLoading();
+        else m_messages->show(MessageKind::Info, tx("update.arrived.only").arg(version()), {}, {news()});
     });
     connect(m_updates, &Updates::ready, this, [this] { updateReady(); });
     connect(m_updates, &Updates::updated, this, [this, news] { m_messages->show(MessageKind::Done, tx("update.done").arg(QStringLiteral(LAS_VERSION)), {}, {news()}); });
     connect(m_updates, &Updates::notInstalled, this, [this](const QString &why) { m_messages->show(MessageKind::Error, tx("update.notset").arg(why), tx("update.notset.text"), {}, true); });
-    connect(m_updates, &Updates::changed, this, [this] { if (m_settingsWindow) m_settingsWindow->help()->setChecking(m_updates->state() == Updates::State::Checking); });
+    connect(m_updates, &Updates::changed, this, [this] { if (m_settingsWindow) m_settingsWindow->help()->setChecking(m_updates->state() == Updates::State::Checking);
+        const auto s = m_updates->state();
+        if (m_loadToast && (s == Updates::State::Idle || s == Updates::State::Asking || s == Updates::State::Ready)) {
+            m_messages->retext(m_loadToast, {});       // под колокольчиком проценты уже ни о чём не говорят
+            m_messages->close(std::exchange(m_loadToast, 0));
+        }
+    });
+    connect(m_updates, &Updates::moved, this, [this] { if (m_messages->open(m_loadToast)) updateLoading(); });
     connect(m_tasks, &Tasks::changed, this, [this] { if (m_updateWaits) updateReady(); });
+}
+
+// Плашка висит, пока качается: закрыли — «Проверить обновления» покажет её снова
+void MainWindow::updateLoading() {
+    const auto s = m_updates->state();
+    if (s == Updates::State::Idle || s == Updates::State::Asking || s == Updates::State::Ready) return;       // «Скачать» нажали в старой плашке
+    const int p = m_updates->percent();
+    const QString text = p < 100 ? tx("update.part").arg(p) : tx("update.glue");
+    if (m_messages->open(m_loadToast)) return m_messages->retext(m_loadToast, text);
+    m_loadToast = m_messages->show(core::MessageKind::Info, tx("update.arrived").arg(QString::fromStdString(m_updates->found().text())), text, {{tx("help.news"), [this] { openNews(); }, {}}}, true);
 }
 
 void MainWindow::updateReady() {

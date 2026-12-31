@@ -57,6 +57,12 @@ void MessageCenter::close(int id) {
     std::erase_if(m_wait, [&](const Message &m) { return m.id == id; });
 }
 
+void MessageCenter::retext(int id, const std::u32string &text) {
+    for (Shown &s : m_shown) if (s.m.id == id) s.m.text = text;
+    for (Message &m : m_wait) if (m.id == id) m.text = text;
+    for (Message &m : m_history) if (m.id == id) m.text = text;
+}
+
 void MessageCenter::hover(int id, bool on, std::int64_t now) {
     for (Shown &s : m_shown) {
         if (s.m.id != id || s.paused == on) continue;
@@ -78,6 +84,11 @@ std::int64_t MessageCenter::nextEvent() const {
     for (const Shown &s : m_shown)
         if (!s.m.sticky && !s.paused && (t < 0 || s.since + s.left < t)) t = s.since + s.left;
     return t;
+}
+
+bool MessageCenter::open(int id) const {
+    return std::any_of(m_shown.begin(), m_shown.end(), [&](const Shown &s) { return s.m.id == id; }) ||
+           std::any_of(m_wait.begin(), m_wait.end(), [&](const Message &m) { return m.id == id; });
 }
 
 bool MessageCenter::unreadErrors() const {

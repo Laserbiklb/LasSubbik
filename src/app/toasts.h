@@ -15,6 +15,8 @@ public:
     ~Messages() override;
     int show(core::MessageKind kind, const QString &title, const QString &text = {}, const QList<MessageAction> &actions = {}, bool sticky = false, bool card = false);
     void close(int id);
+    void retext(int id, const QString &text);         // вторая строка той же плашки; места ей — сколько было при показе
+    bool open(int id) const;                          // на экране или ждёт места
     const core::MessageCenter &center() const { return m_center; }
     QList<QWidget *> toastWindows() const;
     void openBell(QWidget *button);

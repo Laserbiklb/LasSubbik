@@ -8,6 +8,11 @@
 #include "cuelist.h"
 #include "cueeditor.h"
 #include "spellwindow.h"
+#include "toasts.h"
+#include "updates.h"
+#include "json.h"
+#include "sha256.h"
+#include "sign.h"
 #include "settingspages.h"
 #include <QTextCursor>
 #include <atomic>
@@ -1634,6 +1639,42 @@ static void spelling(const QDir &d) {
     RichText r = f->rich();
     CHECK(r.text == "Микрофон стоял слишком далеко" && r.words.size() == 1 && r.text.substr(r.words[0].from, r.words[0].to - r.words[0].from) == "стоял" && r.words[0].look.bold);
     CHECK(until([&] { return f->extraSelections().isEmpty(); }));
+    // Оформление сменили в панели или отменой: черта остаётся под своим словом
+    f->selectAll();
+    f->insertPlainText("Это зопись тут");
+    CHECK(until([&] { return f->extraSelections().size() == 1; }, 4000));
+    {
+        RichText other = f->rich();
+        other.words = {{0, other.text.size(), {}}};
+        other.words[0].look.italic = true;
+        f->follow(other);
+        const auto right = [&] { return f->extraSelections().size() == 1 && f->extraSelections()[0].cursor.selectedText() == "зопись"; };
+        CHECK(until(right, 4000));
+        QTest::qWait(TextCheck::kQuiet + 200);
+        CHECK(right());
+    }
+    // Ошибка в конце, и конец стирают: прежнее место уже за краем текста
+    {
+        static std::atomic<int> beyond;
+        beyond = 0;
+        static QtMessageHandler before;
+        before = qInstallMessageHandler([](QtMsgType t, const QMessageLogContext &c, const QString &s) { if (s.contains("out of range")) ++beyond; else if (before) before(t, c, s); });
+        for (int n = 0; n < 3; ++n) {
+            f->selectAll();
+            f->insertPlainText("Это тут зопись");
+            until([&] { return f->extraSelections().size() == 1; }, 4000);
+            QTextCursor end(f->document());
+            end.movePosition(QTextCursor::End);
+            f->setTextCursor(end);
+            if (n == 0) for (int i = 0; i < 6; ++i) QTest::keyClick(f, Qt::Key_Backspace);
+            else if (n == 1) { f->selectAll(); QTest::keyClick(f, Qt::Key_Delete); }
+            else { RichText none; f->follow(none); QTest::qWait(TextCheck::kQuiet + 200); }
+            settle();
+        }
+        qInstallMessageHandler(before);
+        CHECK(beyond == 0);
+        if (beyond) std::printf("[НЕТ]   мест за краем: %d\n", beyond.load());
+    }
     // Недописанное слово не подчёркивается, пока курсор за ним; потом — да
     f->selectAll();
     f->insertPlainText("Это зопись");
@@ -1758,6 +1799,121 @@ static void spelling(const QDir &d) {
     qApp->removeEventFilter(&hide);
 }
 
+// Обновление качается: проценты в плашке, скачанное до закрытия программы не качается заново
+static void updating(const QDir &d) {
+    using namespace core;
+    const auto settle = [] { for (int i = 0; i < 6; ++i) QTest::qWait(10); };
+    const auto until = [](const std::function<bool()> &f, int ms = 8000) { QElapsedTimer t; t.start(); while (!f()) { if (t.elapsed() > ms) return false; QTest::qWait(10); } return true; };
+    struct Net : Http {
+        std::mutex m;
+        std::map<std::string, std::string> files;
+        QStringList asked;
+        std::string hold;                          // этот файл застрял на середине
+        std::atomic<bool> go{false};
+        Reply get(const std::string &url, std::uint64_t from, std::uint64_t to, const std::function<bool(const Reply &)> &head, const Sink &sink, std::stop_token stop) override {
+            std::string s;
+            bool wait;
+            {
+                std::lock_guard l(m);
+                asked << QString::fromStdString(url).section(u'/', -1);
+                const auto f = files.find(url);
+                if (f == files.end()) { const Reply r{404}; head(r); return r; }
+                s = f->second;
+                wait = !hold.empty() && url.ends_with(hold);
+            }
+            Reply r{206, s.size()};
+            if (!head(r)) return r;
+            const std::uint64_t end = std::min<std::uint64_t>(to, s.size()), half = wait ? from + (end - from) / 2 : end;
+            if (!sink(s.data() + from, std::size_t(half - from))) return r;
+            while (wait && !go && !stop.stop_requested()) Sleep(5);
+            if (stop.stop_requested()) { r.cut = true; return r; }
+            if (half < end) sink(s.data() + half, std::size_t(end - half));
+            return r;
+        }
+        QStringList nupkg() { std::lock_guard l(m); return std::exchange(asked, {}).filter("nupkg"); }
+    };
+    const auto sum = [](const std::string &s) { Sha256 h; h.add(s.data(), s.size()); return h.hex(); };
+    const auto keys = makeSignKeys();
+    const std::string old(5000, 'o'), one(300, 'a'), two(700, 'b'), full(9000, 'f');
+    Json::Array files{Json::Object{{"version", "2.0.2"}, {"name", "P-2.0.2-full.nupkg"}, {"size", std::int64_t(full.size())}, {"sha256", sum(full)}},
+                      Json::Object{{"version", "2.0.1"}, {"from", "2.0.0"}, {"name", "P-2.0.1-delta.nupkg"}, {"size", std::int64_t(one.size())}, {"sha256", sum(one)}},
+                      Json::Object{{"version", "2.0.2"}, {"from", "2.0.1"}, {"name", "P-2.0.2-delta.nupkg"}, {"size", std::int64_t(two.size())}, {"sha256", sum(two)}}};
+    auto net = std::make_shared<Net>();
+    net->files = {{"b/latest/download/update.json", signedList(Json(Json::Object{{"program", "P"}, {"version", "2.0.2"}, {"notes", "# 2.0.2\n- Новое."}, {"files", std::move(files)}}).dump(), keys.secret)},
+                  {"b/download/v2.0.2/P-2.0.2-full.nupkg", full}, {"b/download/v2.0.1/P-2.0.1-delta.nupkg", one}, {"b/download/v2.0.2/P-2.0.2-delta.nupkg", two}};
+    net->hold = "P-2.0.2-delta.nupkg";
+    QTemporaryDir dir;
+    const QString data = dir.path() + "/data", root = dir.path() + "/root";
+    const auto at = [](const QString &s) { return fs::path(QDir::toNativeSeparators(s).toStdWString()); };
+    QDir().mkpath(root + "/packages");
+    QDir().mkpath(data + "/update");
+    writeFile(at(root + "/packages/P-2.0.0-full.nupkg"), old);
+    std::atomic<int> glued = 0;
+    std::atomic<bool> gluing{true};
+    const auto make = [&] {
+        auto u = std::make_unique<Updates>(data);
+        u->now = *Version::parse("2.0.0");
+        u->key = keys.open; u->base = "b/"; u->program = "P"; u->root = root; u->http = net;
+        u->fetch.waits = {5, 5};
+        u->fetch.freeSpace = [](const fs::path &) { return 1ull << 40; };
+        u->metered = [] { return false; };
+        u->patch = [&](const fs::path &o, const fs::path &d, const fs::path &to, std::stop_token stop) {
+            while (!gluing && !stop.stop_requested()) Sleep(5);
+            ++glued;
+            std::string a, b;
+            readFile(o, a); readFile(d, b);
+            writeFile(to, a + b);
+            return true;
+        };
+        return u;
+    };
+    auto u = make();
+    QList<int> seen;
+    QObject::connect(u.get(), &Updates::moved, [&] { seen << u->percent(); });
+    u->check(true);
+    CHECK(until([&] { return u->percent() == 65; }));     // 300 и половина от 700 из 1000
+    settle();
+    CHECK(!seen.isEmpty() && seen.last() == 65 && std::is_sorted(seen.begin(), seen.end()) && glued == 0);
+    CHECK(net->nupkg() == (QStringList{"P-2.0.1-delta.nupkg", "P-2.0.2-delta.nupkg"}));
+    // Закрыли посередине. Первые отличия целы, вторые продолжатся; чужое и старое убрано
+    u.reset();
+    writeFile(at(data + "/update/P-1.9.0-delta.nupkg"), "x");
+    writeFile(at(data + "/update/step-2.0.1.nupkg"), "x");
+    net->go = true;
+    gluing = false;
+    u = make();
+    u->begin(false);
+    settle();
+    CHECK(until([&] { return !QFile::exists(data + "/update/P-1.9.0-delta.nupkg") && !QFile::exists(data + "/update/step-2.0.1.nupkg"); }) && QFile::exists(data + "/update/P-2.0.1-delta.nupkg"));
+    u->check(true);
+    CHECK(until([&] { return u->percent() == 100; }) && u->state() == Updates::State::Loading);          // всё здесь, собирается
+    CHECK(net->nupkg() == QStringList("P-2.0.2-delta.nupkg"));
+    gluing = true;
+    CHECK(until([&] { return u->state() == Updates::State::Ready; }) && glued == 2);
+    std::string made;
+    CHECK(readFile(fromUtf8(UpdateState::load(at(data)).package), made) == Error::None && made == old + one + two);
+    CHECK(QDir(data + "/update").entryList(QDir::Files) == QStringList("P-2.0.2-full.nupkg"));
+
+    // Плашка: вторая строка меняется на месте
+    QWidget window;
+    window.resize(900, 600);
+    window.show();
+    Messages all(&window);
+    const int id = all.show(MessageKind::Info, tx("update.arrived").arg("2.0.6"), tx("update.part").arg(0), {{tx("help.news"), [] {}, {}}}, true);
+    CHECK(all.open(id) && !all.open(0) && all.toastWindows().size() == 1);
+    const QSize was = all.toastWindows()[0]->size();
+    all.retext(id, tx("update.part").arg(37));
+    const auto said = [&](const QString &s) { for (QWidget *x : all.toastWindows()[0]->findChildren<QWidget *>()) if (auto *l = dynamic_cast<Label *>(x); l && l->text() == s) return true; return false; };
+    CHECK(said("Скачано 37 %") && all.toastWindows().size() == 1 && all.toastWindows()[0]->size() == was && all.center().history().size() == 1);
+    settle();
+    CHECK(all.toastWindows()[0]->grab().save(d.filePath("Update-part.png")));
+    all.retext(id, tx("update.glue"));
+    CHECK(said(tx("update.glue")));
+    all.retext(id, {});
+    all.close(id);
+    CHECK(!all.open(id) && all.toastWindows().isEmpty() && all.center().history().front().text.empty());
+}
+
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     QApplication app(argc, argv);
@@ -1869,6 +2025,7 @@ int main(int argc, char **argv) {
         picturePanel(d);
         decorPanel(d);
         spelling(d);
+        updating(d);
         fontsWindow(d);
         fontsLoad(d);
         for (auto [name, w] : {std::pair{"WinKit", kitSheet()}, std::pair{"WinKit2", kitSheet2()}}) {

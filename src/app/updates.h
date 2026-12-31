@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <QThreadPool>
 #include <QTimer>
+#include <atomic>
 #include <memory>
 
 class Updates : public QObject {
@@ -30,6 +31,7 @@ public:
     State state() const { return m_state; }
     const core::Version &found() const { return m_found; }
     quint64 size() const { return m_size; }   // сколько качать
+    int percent() const { return m_percent; } // скачано; 100 — всё здесь, собирается новая версия
     // «Что нового»: свежая история из списка обновления, пока нет — из самой программы
     std::vector<core::VersionNote> notes() const;
     core::Version previous() const { return m_previous; }  // с какой обновились; та же — не обновлялись
@@ -50,6 +52,7 @@ signals:
     void latest();                            // проверяли кнопкой, новее нет
     void failed(Updates::Bad why, int code);  // проверяли кнопкой
     void arrived(bool byHand, bool asks);     // нашлась новая; asks — ждёт «Скачать»
+    void moved();                             // сменился percent
     void ready();
     void updated();                           // первый запуск новой версии
     void notInstalled(const QString &why);
@@ -59,7 +62,8 @@ private:
     struct Result { Bad bad = Bad::None; int code = 0; core::UpdateList list; bool metered = false, none = false; };
     void answered(const Result &r);
     void load();
-    void loaded(Bad bad, int code, const core::fs::path &package, const std::string &sum);
+    void part(quint64 have, quint64 all);     // из любого потока
+    void loaded(Bad bad, int code, std::int64_t loadMs, std::int64_t glueMs);
     void fail(Bad b, int code);
     void set(State s) { m_state = s; emit changed(); }
     void background(std::function<void()> work, std::function<void()> done);
@@ -69,6 +73,7 @@ private:
     core::Version m_found, m_previous, m_ready;
     core::UpdateList m_list;
     quint64 m_size = 0;
+    std::atomic<int> m_percent = 0;           // меняют потоки скачивания
     bool m_byHand = false, m_asked = false;
     QTimer m_first, m_every, m_wait;
     std::stop_source m_stop;

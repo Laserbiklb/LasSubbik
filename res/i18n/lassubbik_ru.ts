@@ -2270,6 +2270,8 @@
 <message id="licenses.texts"><source></source><translation>Тексты лицензий</translation></message>
 <message id="update.latest"><source></source><translation>У вас последняя версия (%1)</translation></message>
 <message id="update.arrived"><source></source><translation>Вышла версия %1, скачиваю</translation></message>
+<message id="update.part"><source></source><translation>Скачано %1 %</translation></message>
+<message id="update.glue"><source></source><translation>Собираю новую версию</translation></message>
 <message id="update.arrived.size"><source></source><translation>Вышла версия %1 (%2)</translation></message>
 <message id="update.arrived.only"><source></source><translation>Вышла версия %1</translation></message>
 <message id="update.load"><source></source><translation>Скачать</translation></message>

@@ -370,6 +370,7 @@ static void windows(MainWindow &w, Settings &set, const QString &root) {
     serve(*net, "2.0.1", list("2.0.1"));
     u.check(true);
     CHECK(until([&] { return u.state() == Updates::State::Ready; }) && titles(w).contains(tx("update.arrived").arg("2.0.1")));
+    CHECK(!toastButton(w, tx("help.news")));              // плашка с процентами закрылась сама
     QTest::qWait(100);
     CHECK(w.tasks().running(task) && !titles(w).contains(tx("update.ready").arg("2.0.1")));
     end = true;
