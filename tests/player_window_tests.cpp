@@ -3571,7 +3571,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             CHECK(doc.state().pos == steps + 1 && form().mesh().cols() == 7 && form().mesh().rows() == 7);
             send(QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::AltModifier);
             send(QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::AltModifier);
-            CHECK(doc.state().pos == steps + 1 && w.hintBar()->shown().startsWith("Здесь линию сетки не добавить"));
+            CHECK(doc.state().pos == steps + 1 && w.hintBar()->shown().startsWith("Здесь точку не добавить"));
             QTest::qWait(40);
             saveWhole(w, "надпись_сетка");
             send(QEvent::MouseButtonPress, spot(form().pins()[0]), Qt::RightButton);

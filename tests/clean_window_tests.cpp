@@ -271,6 +271,17 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
         send(QEvent::MouseButtonRelease, at(free.x, free.y));
         CHECK(look(poly).mesh.cols() == 10 && title() == "Сетка маски: новая линия" && !w.previewFull());
         saveWhole(w, "Чистка-сетка-за-рамкой");
+        // Прямо по мелкой ручке — тоже новая точка, по узлу — ничего
+        for (const bool knot : {false, true}) {
+            const auto marks = grips();
+            const std::size_t i = std::size_t((knot ? 3 : 1) * (look(poly).mesh.cols() + 1));        // внутри листа: на его краю щелчок мог бы пройти мимо
+            CHECK(i < marks->pins.size() && bool(marks->knots[i]) == knot);
+            if (i >= marks->pins.size()) break;
+            const Spot q = marks->pins[i];
+            const Mesh was = look(poly).mesh;
+            for (const auto e : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease, QEvent::MouseButtonDblClick, QEvent::MouseButtonRelease}) send(e, at(q.x, q.y), Qt::LeftButton);
+            CHECK(knot ? look(poly).mesh == was : look(poly).mesh.off.size() > was.off.size());
+        }
     }
     CHECK(key(VK_RETURN) && w.maskPull() == CleanTab::Pull::None && !w.formBar()->isVisible());
     CHECK(shape("Сделать ровной"));

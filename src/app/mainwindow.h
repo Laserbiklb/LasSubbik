@@ -579,6 +579,7 @@ private:
     bool bent(const core::Project &p, const core::Id &id) const;
     static bool straighten(core::Project &p, const core::Id &id, bool mesh);
     void addFormPoint(const QPointF &px);                      // новая точка сетки под мышью: надпись, картинка, вотермарка
+    bool freeOfKnot(const letters::CaptionHit &hit);
     MenuItem pointItem(const QPointF &px);
     void formGrips(const core::Project &p, engine::PreviewScene::Grips &g);    // углы или сетка того, чью форму тянут
     bool seeThrough(const core::Project &p, const core::Clip &c, std::int64_t at, const QPointF &px);          // здесь картинка прозрачная: щелчок достаётся тому, что под ней

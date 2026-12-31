@@ -544,6 +544,12 @@ void MainWindow::addFormPoint(const QPointF &px) {
         return letters::splitMesh(p, id, m_player->place(), u, v);
     }, "step.form.mesh", "form.line.no");
 }
+// Лист или мелкая ручка: точка встанет. На узле она уже есть
+bool MainWindow::freeOfKnot(const letters::CaptionHit &hit) {
+    if (hit.what != letters::CaptionHit::Pin) return hit.what == letters::CaptionHit::Leaf;
+    const auto form = formOf(m_workspace->project(), m_formed);
+    return form && !form->mesh().knot(hit.corner);
+}
 MenuItem MainWindow::pointItem(const QPointF &px) {
     MenuItem i;
     i.text = tx("form.point.add");
@@ -651,7 +657,7 @@ bool MainWindow::twiceCaption(const QPointF &px) {
     using H = letters::CaptionHit;
     const auto [id, hit] = captionAt(px);
     m_caption.reset();
-    if (m_forming == Forming::Mesh && hit.shape()) { if (hit.what == H::Leaf) addFormPoint(px); return true; }        // по листу сетки — новая точка
+    if (m_forming == Forming::Mesh && hit.shape()) { if (freeOfKnot(hit)) addFormPoint(px); return true; }        // по листу сетки — новая точка
     if (hit.shape()) return false;                 // второе нажатие по углу — обычное
     if (!hit.what || hit.what == H::Turn) return hit.what;
     if (hit.what == H::Side && !m_voice->refuse()) {

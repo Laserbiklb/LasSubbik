@@ -581,7 +581,9 @@ bool MainWindow::twiceClean(const QPointF &px) {
     if (m_maskPull == CleanTab::Pull::Mesh) {                  // двойной щелчок по сетке — точка
         m_mask.reset();
         const auto [id, hit] = maskAt(px);
-        if (id == m_modeMask && hit.what == core::MaskHit::Body && !followed(id)) addMaskPoint(px);
+        // Мелкая ручка рядом не мешает: ставится и поверх неё. На узле точка уже есть
+        const auto m = id == m_modeMask ? m_workspace->project().get<core::Mask>(id) : nullptr;
+        if (m && !followed(id) && (hit.what == core::MaskHit::Body || (hit.what == core::MaskHit::Pin && !core::lookOf(*m).mesh.knot(hit.corner)))) addMaskPoint(px);
         return true;
     }
     if (!m_drawn || m_drawn->form != core::MaskForm::Poly) return false;       // точку уже поставило первое нажатие

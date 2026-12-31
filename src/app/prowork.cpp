@@ -122,7 +122,7 @@ void MainWindow::makePro() {
     m.wheel = [this](double turn, Qt::KeyboardModifiers k) { if (!previewFull() || k & Qt::ControlModifier || m_player->zoom().k > 1) return false; fullWheel(turn); return true; };
     m.twice = [this](const QPointF &px) { if (previewFull()) { QTimer::singleShot(0, this, [this] { setPreviewFull(false); }); return true; } if (m_frameBox || m_burn || m_pencil || m_take || m_player->empty()) return false;
         if (m_tab == Tab::Clean ? twiceClean(px) : captionFirst(px) && twiceCaption(px)) return true;
-        if (m_forming == Forming::Mesh && m_formed == core::kMark && markHit(px).what) { m_markPress.reset(); if (markHit(px).what == letters::CaptionHit::Leaf) addFormPoint(px); return true; }
+        if (m_forming == Forming::Mesh && m_formed == core::kMark && markHit(px).what) { m_markPress.reset(); if (freeOfKnot(markHit(px))) addFormPoint(px); return true; }
         if (m_drawn || m_maskPen != CleanTab::Pen::None || m_forming != Forming::None || m_player->recording() || (m_tab != Tab::Clean && captionFirst(px))) return false;
         if (m_tab == Tab::Decor && m_decor && markHit(px).what) {              // по вотермарке — её текст, как у надписи
             QTimer::singleShot(0, this, [this] {
