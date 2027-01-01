@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <string>
 #include "still.h"
 #include "stage.h"
 
@@ -45,11 +47,13 @@ void Still::run(std::stop_token stop) {
             m_next.reset();
         }
         const Shot &s = now.first;
+        const double t0 = engine::nowMs(); std::printf("  [снимок] начал\n");
         const auto fail = [&] { now.second(0, 0, {}); };
         if (device && device->GetDeviceRemovedReason() != S_OK) { stage.reset(); captions.reset(); context.Reset(); device.Reset(); }
         if (!device) {
             const auto card = m_card();
             if (!card || !quietDevice(*card, device, context)) { fail(); continue; }
+            std::printf("  [снимок] устройство %.0f\n", engine::nowMs() - t0);
             captions = std::make_unique<engine::Captions>(device.Get(), context.Get(), letters::systemFonts());
             stage = std::make_unique<Stage>(m_indexes);
             stage->setHooks([this] { { std::lock_guard g(m_lock); m_ready = true; } m_wake.notify_all(); }, {});
@@ -112,10 +116,11 @@ void Still::film(const Shot &s, const Done &done, ID3D11Device *device, ID3D11De
     // В самом конце виден последний кадр, как в просмотре
     const std::int64_t last = std::max<std::int64_t>(0, grid.frame(std::max<std::int64_t>(1, core::projectEnd(s.project)) - 1));
     const std::int64_t frame = std::clamp<std::int64_t>(grid.frame(s.time), 0, last);
-    engine::Composer::Image image;
+    engine::Composer::Image image; int turns = 0; const double b0 = engine::nowMs();
     for (double end = engine::nowMs() + 30000;;) {
         { std::lock_guard g(m_lock); m_ready = false; }
-        if (stage.film(device, context, frame, image)) break;
+        const double f0 = engine::nowMs(); const bool got = stage.film(device, context, frame, image); ++turns; if (engine::nowMs() - f0 > 500 || got || turns % 100 == 0) std::printf("  [снимок] круг %d: %d за %.0f, всего %.0f, ждёт заливку %d, беда «%s»\n", turns, int(got), engine::nowMs() - f0, engine::nowMs() - b0, int(stage.filling()), std::string(stage.trouble()).c_str());
+        if (got) break;
         if (stop.stop_requested()) return stage.setHooks({}, {});
         const bool lost = device->GetDeviceRemovedReason() != S_OK;
         if (!lost && !stage.trouble().empty()) { stage.setHooks({}, {}); return done(0, 2, {}); }

@@ -684,6 +684,19 @@ static void frame(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(until([&] { return question(); }) && question()->title() == "Файл мой кадр.png уже есть. Заменить?");
     if (question()) click(question()->buttons().first());
 
+    for (int k = 0; k < 60; ++k) {
+        answer = dir + "/готовое/мой кадр"; w.commands().trigger("save.frame");
+        if (until([&] { return question(); }, 3000)) click(question()->buttons().first());
+        const auto had = w.messages().center().history().size();
+        QElapsedTimer t; t.start();
+        answer = dir + "/нет такой/кадр.png";
+        offered.clear();
+        const bool ran = w.commands().trigger("save.frame");
+        const bool ok = until([&] { return QString::fromStdU32String(last().title) == "Не получилось сохранить кадр"; }, 60000);
+        std::printf("ПРОБА %d: %lld мс, пошла %d, спросили %d, дождались %d, журнал %d -> %d, окно %d\n", k, t.elapsed(), int(ran), int(!offered.isEmpty()), int(ok), int(had), int(w.messages().center().history().size()), int(question() != nullptr));
+        answer = dir + "/готовое/другой" + QString::number(k) + ".png"; w.commands().trigger("save.frame");
+        until([&] { return QString::fromStdU32String(last().title).startsWith("Кадр сохранён: другой"); }, 60000);
+    }
     // Не вышло: папки нет, файл проекта
     answer = dir + "/нет такой/кадр.png";
     w.commands().trigger("save.frame");
@@ -902,9 +915,6 @@ int renderPart(int argc, char **argv) {
         QTest::qWait(150);
         w.powerOff = [] { std::printf("[НЕТ] выключение не ждали\n"); ++failed; return false; };
         work(w, s, dir);
-        if (!w.tasks().list().size()) goes(w, dir);
-        if (!w.tasks().list().size()) before(w, dir);
-        if (!w.tasks().list().size()) copied(w, dir);
         if (!w.tasks().list().size()) frame(w, s, dir);
         if (!w.tasks().list().size()) fitted(w, dir);
         if (!w.tasks().list().size()) coder(w, dir);

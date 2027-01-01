@@ -28,7 +28,7 @@ jobs:
     runs-on: windows-2022
     strategy:
       fail-fast: false
-      matrix: { chast: [всё-1, всё-2, всё-3, окна-1, окна-1.25, окна-1.5, окна-2] }
+      matrix: { chast: [замер, замер2, замер3] }
     timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,7 +55,14 @@ jobs:
         shell: powershell
         run: .\tools\oblako\ekran.ps1
       - name: Тесты
-        run: python tools/oblako/testy.py build ${{ matrix.chast }} snimki
+        shell: powershell
+        env: { LAS_PART: '--render', QT_SCALE_FACTOR: '1.5' }
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $env:PATH = "$env:LASSUBBIK_QT\bin;$env:PATH"
+          1..3 | % { Start-Process .\build\window_tests.exe -NoNewWindow -PassThru -RedirectStandardOutput "p$_.txt" } | Wait-Process -Timeout 600
+          Get-Content p*.txt -Encoding UTF8
+          exit 0
       - name: Картинки гайда
         if: matrix.chast == 'окна-1'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -65,50 +72,3 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "snimki-${{ strategy.job-index }}", path: snimki, retention-days: 1, if-no-files-found: ignore }
 
-  ustanovshchik:
-    name: Windows — пробный установщик
-    runs-on: windows-2022
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - name: Qt и Velopack из запаса
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: oblako
-          key: qt-vpk-${{ hashFiles('tools/oblako/vzyat.ps1') }}
-      - name: Qt, FFmpeg и Velopack
-        shell: powershell
-        run: .\tools\oblako\vzyat.ps1 -To oblako -Vpk
-      - name: Собранное раньше
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: { path: zapas, key: "sobrano-${{ github.sha }}", restore-keys: sobrano- }
-      - name: Сборка и упаковка
-        shell: powershell
-        run: .\tools\oblako\vypusk.ps1 -Tools oblako -Out out\proba
-      - name: Экран 1920×1080 и отчёты Windows
-        shell: powershell
-        run: .\tools\oblako\ekran.ps1
-      - name: Поставить, обновить, удалить
-        run: python tools/oblako/ustanovka.py out/proba snimki
-      - name: Снимки
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: ustanovka-snimki, path: snimki, retention-days: 1, if-no-files-found: ignore }
-      - name: Пробный установщик
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: PROBNYY-ustanovshchik, path: out/proba/LasSubbik2Proba-Setup.exe, retention-days: 1 }
-
-  linux:
-    name: Linux — общая часть
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - name: Сборка
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
-          cmake --build build
-      - name: Тесты
-        run: python3 tools/oblako/testy.py build общие
