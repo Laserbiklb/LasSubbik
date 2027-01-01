@@ -57,7 +57,8 @@ int PersonWindow::rowAt(const QPoint &p) const {
 void PersonWindow::refresh(const core::Project &p) {
     m_people = core::persons(p);
     m_counts.clear();
-    for (const auto &x : m_people) m_counts.push_back(core::cuesOf(p, x->id));
+    const auto counts = core::cueCounts(p);
+    for (const auto &x : m_people) { const auto n = counts.find(x->id); m_counts.push_back(n == counts.end() ? 0 : n->second); }
     const bool have = std::any_of(m_people.begin(), m_people.end(), [&](const auto &x) { return x->id == m_current; });
     if (!have) m_current = {};
     if (m_field && std::none_of(m_people.begin(), m_people.end(), [&](const auto &x) { return x->id == m_naming; })) closeName(false);

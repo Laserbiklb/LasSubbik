@@ -317,7 +317,8 @@ bool Project::hasContent() const {
 namespace {
 // Точно разные — видно сразу, без перевода в текст: так меняется почти всё, что двигают и режут
 bool plainlyDiffers(Kind k, const Object &a, const Object &b) {
-    if (k == Kind::Clip) { const auto &x = static_cast<const Clip &>(a), &y = static_cast<const Clip &>(b); return x.start != y.start || x.length != y.length || x.in != y.in || !(x.track == y.track) || !(x.media == y.media); }
+    if (k == Kind::Clip) { const auto &x = static_cast<const Clip &>(a), &y = static_cast<const Clip &>(b); return x.start != y.start || x.length != y.length || x.in != y.in || !(x.track == y.track) || !(x.media == y.media) ||
+                                   x.volume != y.volume || x.size != y.size || x.x != y.x || x.y != y.y || x.turn != y.turn || x.opacity != y.opacity || x.off != y.off || x.fadeIn != y.fadeIn || x.fadeOut != y.fadeOut; }
     if (k == Kind::Cue) { const auto &x = static_cast<const Cue &>(a), &y = static_cast<const Cue &>(b); return x.start != y.start || x.end != y.end || !(x.track == y.track) || x.text != y.text; }
     if (k == Kind::Mask) { const auto &x = static_cast<const Mask &>(a), &y = static_cast<const Mask &>(b); return x.start != y.start || x.end != y.end || !(x.track == y.track); }
     if (k == Kind::Drawing) {
@@ -330,11 +331,12 @@ bool plainlyDiffers(Kind k, const Object &a, const Object &b) {
 bool alike(Kind k, const ObjectPtr &a, const ObjectPtr &b) { return a && b && !plainlyDiffers(k, *a, *b) && a->json().dump() == b->json().dump(); }
 }  // namespace
 
-std::vector<Change> diff(const Project &from, const Project &to) {
+std::vector<Change> diff(const Project &from, const Project &to, bool pieces) {
     std::vector<Change> r;
     for (int i = 0; i < kKinds; ++i)
         Table::diff(from.table(Kind(i)), to.table(Kind(i)), [&](const ObjectPtr &a, const ObjectPtr &b) {
-            if (!alike(Kind(i), a, b)) r.push_back({Kind(i), a, b});
+            const bool piece = Kind(i) == Kind::Clip || Kind(i) == Kind::Cue || Kind(i) == Kind::Mask || Kind(i) == Kind::Drawing;
+            if ((piece && !pieces) || !alike(Kind(i), a, b)) r.push_back({Kind(i), a, b});
         });
     return r;
 }

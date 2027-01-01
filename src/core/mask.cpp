@@ -26,8 +26,17 @@ MaskWay wayOf(const Mask &m) {
     const std::string way = m.fill["way"].toString();
     return way == "erase" ? MaskWay::Erase : way == "color" ? MaskWay::Color : way == "lead" ? MaskWay::Lead : MaskWay::Blur;
 }
-MaskLook lookOf(const Mask &m) {
+MaskLook titleOf(const Mask &m) {
     MaskLook l;
+    const Json &f = m.fill;
+    l.way = wayOf(m);
+    l.on = f["on"].isNull() || f["on"].toBool();
+    l.text = f["text"].toString();
+    l.number = int(real(f["number"], 0, 0, 1e6));
+    return l;
+}
+MaskLook lookOf(const Mask &m) {
+    MaskLook l = titleOf(m);
     const Json &s = m.shape, &f = m.fill;
     const std::string form = s["form"].toString();
     l.points = spotsOf(s["points"]);
@@ -41,15 +50,11 @@ MaskLook lookOf(const Mask &m) {
         if (!k.dots.empty() && k.rx > 0 && k.ry > 0) l.strokes.push_back(std::move(k));
     }
     l.mesh = Mesh(s["mesh"]);
-    l.way = wayOf(m);
     l.strength = real(f["strength"], 30, 1, 400);
     l.soft = real(f["soft"], 0, 0, 200);
     if (colorOk(f["color"].toString())) l.color = f["color"].toString();
     l.quality = int(real(f["quality"], 0, 0, 2));
-    l.on = f["on"].isNull() || f["on"].toBool();
     l.hides = f["hides"].isNull() || f["hides"].toBool();
-    l.text = f["text"].toString();
-    l.number = int(real(f["number"], 0, 0, 1e6));
     l.tracked = f["tracked"].toBool();
     if (const Json &h = f["hints"]; h.isObject()) {
         Hints x;
@@ -108,7 +113,7 @@ void setLook(Mask &m, const MaskLook &l) {
 std::map<Id, int> maskNumbers(const Project &p) {
     struct One { Id id; std::int64_t start; int number; };
     std::map<std::string, std::vector<One>> all;           // у одинаковых имён номера разные
-    p.each<Mask>([&](const Mask &m) { const MaskLook l = lookOf(m); all[l.text.empty() ? std::string(1, char(1 + int(l.way))) : l.text].push_back({m.id, m.start, l.number}); });
+    p.each<Mask>([&](const Mask &m) { const MaskLook l = titleOf(m); all[l.text.empty() ? std::string(1, char(1 + int(l.way))) : l.text].push_back({m.id, m.start, l.number}); });
     std::map<Id, int> r;
     for (auto &[name, v] : all) {
         std::sort(v.begin(), v.end(), [](const One &a, const One &b) { return a.start != b.start ? a.start < b.start : a.id < b.id; });

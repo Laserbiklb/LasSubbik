@@ -70,6 +70,7 @@ PlaceUse placeOf(const Clip &c, const Track &t);
 // Стык: клипы вплотную, а места разные
 struct PlaceJoint { Id left, right; std::int64_t at = 0, length = 0, most = 0; };   // length — весь переход, поровну в обе стороны
 inline constexpr std::int64_t kUsualJoint = 211680000, kLongestJoint = 2116800000;  // 0,3 и 3 с
+std::vector<PlaceJoint> placeJoints(const Track &t, const std::vector<const Clip *> &clips);      // клипы дорожки по времени, выключенные пропускаются
 std::vector<PlaceJoint> placeJoints(const Project &p, const Id &track);             // по времени
 std::optional<PlaceJoint> jointAt(const Project &p, const Id &left);
 double placeShare(const PlaceJoint &j, std::int64_t at);                            // доля нового места в этот миг

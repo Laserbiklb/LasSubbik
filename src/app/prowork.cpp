@@ -263,10 +263,10 @@ std::vector<core::Id> MainWindow::alongside(const core::Project &p, const core::
     const int type = id ? typeOf(id) : int(core::TrackType::Image);
     const std::int64_t at = m_player->place();
     if (type == int(core::TrackType::Video) || type == int(core::TrackType::Image)) for (const core::Id &x : m_timeline->picked()) {
-        if (x == id || typeOf(x) != type) continue;
-        const auto c = p.get<core::Clip>(x);
+        const auto c = x == id ? nullptr : p.get<core::Clip>(x);
+        if (!c || at < c->start || at >= c->start + c->length || typeOf(x) != type) continue;       // сначала время: выделен бывает весь ролик
         const auto t = p.get<core::Track>(c->track);
-        if (t->visible && !t->locked && at >= c->start && at < c->start + c->length) r.push_back(x);
+        if (t->visible && !t->locked) r.push_back(x);
     }
     return r;
 }

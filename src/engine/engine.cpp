@@ -146,7 +146,7 @@ void Engine::attach(HWND hwnd, UINT w, UINT h) {
 }
 
 void Engine::setScene(HWND hwnd, Scene scene) {
-    post([=, this] { if (auto it = m_views.find(hwnd); it != m_views.end()) { it->second.scene = scene; it->second.dirty = true; } });
+    post([this, hwnd, scene = std::move(scene)]() mutable { if (auto it = m_views.find(hwnd); it != m_views.end()) { it->second.scene = std::move(scene); it->second.dirty = true; } });
 }
 
 void Engine::resize(HWND hwnd, UINT w, UINT h) {

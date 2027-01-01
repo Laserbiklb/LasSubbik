@@ -21,7 +21,6 @@ public:
     }
     ~Watch() { m_thread = {}; CloseHandle(m_main); }
 
-private:
     // Стек потока. Печатать — только когда он снова идёт: у него может быть замок печати
     static std::vector<DWORD64> walk(HANDLE thread) {
         std::vector<DWORD64> at;
@@ -44,6 +43,7 @@ private:
         DWORD d = 0;
         return SymFromAddr(GetCurrentProcess(), a, nullptr, s) ? std::string(s->Name) + ":" + std::to_string(SymGetLineFromAddr64(GetCurrentProcess(), a, &d, &l) ? l.LineNumber : 0) : std::string();
     }
+private:
     void stack() {
         for (const DWORD64 a : walk(m_main)) if (const std::string n = name(a); !n.empty()) std::printf("      занято: %s\n", n.c_str());
         // Чем в этот миг заняты остальные потоки программы; спящие пропускаются

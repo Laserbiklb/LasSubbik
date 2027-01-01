@@ -264,7 +264,7 @@ void CueList::setPicked(const core::Picked &picked, const core::Id &current) {
     if (m_editor && !(m_editor->id() == now)) finish(true);
     m_picked = std::move(mine);
     m_current = now;
-    if (moved && now) { m_from = now; for (int i = 0; i < count(); ++i) if (idAt(i) == now) bring(i); }
+    if (moved && now) { m_from = now; if (const int i = rowOf(now); i >= 0) bring(i); }
     viewport()->update();
 }
 

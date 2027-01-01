@@ -7,6 +7,7 @@
 #include "timecode.h"
 #include <QPainterPath>
 #include <cmath>
+#include <map>
 #include <QApplication>
 #include <QLineEdit>
 
@@ -63,6 +64,13 @@ void paintStrokes(QPainter &p, const QRectF &r, const core::Strokes &all, double
 DecorRow::DecorRow(const core::Id &id, const QString &name, const QString &time) : m_id(id), m_name(name), m_time(time) {
     setAccessibleName(name);
     setFixedHeight(37);
+}
+void DecorRow::set(const QString &name, const QString &time) {
+    if (name == m_name && time == m_time) return;
+    if (name != m_name) setAccessibleName(name);
+    m_name = name;
+    m_time = time;
+    update();
 }
 void DecorRow::paintEvent(QPaintEvent *) {
     QPainter p(this);
@@ -448,10 +456,40 @@ void DecorTab::buildLeft() {
     if (now != m_listed) {
         m_listed = now;
         auto *l = static_cast<QVBoxLayout *>(m_listBox->layout());
-        board::clear(l);
-        m_rows.clear();
-        for (const One &x : all) {
-            auto *r = new DecorRow(x.id, x.name, QString::fromStdString(core::formatMark(double(x.start) / double(core::kFlicks), 1)));
+        std::map<core::Id, DecorRow *> had;
+        for (DecorRow *r : m_rows) had[r->id()] = r;
+        for (const One &x : all) if (const auto i = had.find(x.id); i != had.end()) i->second = nullptr;
+        for (qsizetype i = m_rows.size(); i-- > 0;) if (had[m_rows[i]->id()]) {       // этих больше нет; нажатая строка ещё может быть в деле
+            DecorRow *r = m_rows.takeAt(i);
+            l->removeWidget(r);
+            r->hide();
+            r->setParent(nullptr);
+            r->deleteLater();
+        }
+        had.clear();
+        for (DecorRow *r : m_rows) had[r->id()] = r;
+        for (int at = 0; at < int(all.size()); ++at) {
+            const One &x = all[std::size_t(at)];
+            const QString time = QString::fromStdString(core::formatMark(double(x.start) / double(core::kFlicks), 1));
+            if (const auto i = had.find(x.id); i != had.end()) {
+                DecorRow *r = i->second;
+                r->set(x.name, time);
+                if (m_rows[at] == r) continue;
+                if (at + 1 < m_rows.size() && m_rows[at + 1] == r) {       // уехала одна строка: переставляем её, а не все остальные
+                    DecorRow *gone = m_rows.takeAt(at);
+                    l->removeWidget(gone);
+                    l->addWidget(gone);
+                    m_rows << gone;
+                    continue;
+                }
+                m_rows.removeOne(r);
+                l->removeWidget(r);
+                l->insertWidget(at, r);
+                m_rows.insert(at, r);
+                if (at) QWidget::setTabOrder(m_rows[at - 1], r);
+                continue;
+            }
+            auto *r = new DecorRow(x.id, x.name, time);
             r->picture = [this, id = x.id](QPainter &p, const QRectF &box) {
                 if (const auto d = m_project.get<core::Drawing>(id)) { if (d->strokes) paintStrokes(p, box, *d->strokes, double(m_project.settings()->width) / m_project.settings()->height); return; }
                 const auto c = m_project.get<core::Clip>(id);
@@ -459,8 +497,9 @@ void DecorTab::buildLeft() {
             };
             r->onMenu = [this, id = x.id](const QPoint &at) { if (onMenu) onMenu(id, at); };
             connect(r, &QAbstractButton::clicked, this, [this, id = x.id] { if (onPick) onPick(id); });
-            l->addWidget(r);
-            m_rows << r;
+            l->insertWidget(at, r);
+            m_rows.insert(at, r);
+            if (at) QWidget::setTabOrder(m_rows[at - 1], r);
         }
     }
     for (DecorRow *r : m_rows) { r->setPicked(m_picked.contains(r->id())); r->update(); }

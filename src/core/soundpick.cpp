@@ -5,6 +5,7 @@
 #include "tracks.h"
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace core {
@@ -87,7 +88,9 @@ std::optional<SoundKind> contentOf(const Project &p, const std::vector<Id> &clip
 
 SoundKind trackContent(const Project &p, const Id &track, const ShareOf &share) {
     std::int64_t length[int(SoundKind::Mix) + 1]{};
-    p.each<Clip>([&](const Clip &c) { if (c.track == track) length[int(contentOf(p, c, share))] += c.length; });
+    std::map<std::pair<Id, int>, std::optional<double>> heard;     // файл спрашиваем один раз, а не у каждого куска
+    const ShareOf once = share ? ShareOf([&](const Media &m, int stream) { const auto [i, fresh] = heard.try_emplace({m.id, stream}); if (fresh) i->second = share(m, stream); return i->second; }) : ShareOf();
+    p.each<Clip>([&](const Clip &c) { if (c.track == track) length[int(contentOf(p, c, once))] += c.length; });
     int best = int(SoundKind::Sounds);                     // пустая — где кнопок меньше всего
     for (int k = int(SoundKind::Voice); k <= int(SoundKind::Mix); ++k) if (length[k] > length[best]) best = k;
     return SoundKind(best);

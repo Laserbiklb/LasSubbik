@@ -15,6 +15,7 @@ public:
     DecorRow(const core::Id &id, const QString &name, const QString &time);
     const core::Id &id() const { return m_id; }
     void setPicked(bool on) { if (on != m_picked) { m_picked = on; update(); } }
+    void set(const QString &name, const QString &time);
     bool picked() const { return m_picked; }
     const QString &name() const { return m_name; }
     std::function<void(QPainter &, const QRectF &)> picture;
@@ -27,7 +28,7 @@ protected:
 
 private:
     const core::Id m_id;
-    const QString m_name, m_time;
+    QString m_name, m_time;
     bool m_picked = false;
 };
 

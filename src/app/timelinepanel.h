@@ -138,6 +138,7 @@ public:
     QList<MenuItem> fadeItems(const std::vector<core::Id> &clips, bool out);
     void setPicked(core::Picked s, const core::Id &main = {});      // main — по какому щёлкнули
     core::Picked unit(const core::Id &id) const;
+    core::Picked units(const core::Picked &s) const;           // то же сразу для многих
     void pickAll() { setPicked(core::everything(m_project)); }
     // Дорожки, маркеры, отрезок
     QList<MenuItem> kindsMenu();               // «Добавить дорожку ▸»
@@ -256,7 +257,7 @@ private:
     bool eraseKeys();
     void showPiece(core::Project p, std::optional<std::int64_t> at);
     MenuItem joinItem(const core::Id &clip, std::int64_t at);
-    engine::TimelineScene scene() const { return std::get<engine::TimelineScene>(m_view->scene()); }
+    const engine::TimelineScene &scene() const { return std::get<engine::TimelineScene>(m_view->scene()); }
     double viewWidth() const { return qMax(1, m_view->width()); }
     double end() const { return double(m_rows->end) / double(core::kFlicks); }
     int room() const;                          // высота места под дорожки
@@ -368,6 +369,11 @@ private:
     double m_cut = -1;                         // где пройдёт разрез, секунда
     core::Clipboard m_clipboard;               // переживает открытие другого проекта
     bool m_still = false;                      // отпустили кусок, новое место ещё не пришло
+    std::pair<int, std::int64_t> m_cutKey{-1, 0};              // магнит «Обрезки»: для какой правки и места курсора собран
+    core::Magnet m_cutMagnet;
+    bool alone(const core::Id &id) const;
+    mutable std::pair<int, core::Id> m_aloneKey{-1, {}};
+    mutable bool m_alone = false;
     core::Picked m_lit;                        // для какого выделения посчитано, что подсвечено
     int m_litOf = -1;
     std::shared_ptr<const std::set<core::Id>> m_litAll;

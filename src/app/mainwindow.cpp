@@ -845,6 +845,7 @@ void MainWindow::setTab(Tab t) {
     if (m_take) stopTake();
     showClean();
     showPro();
+    if (t == Tab::Sound && m_sound) m_sound->wake();
     if (t == Tab::Subs && m_look) m_look->timeMoved();          // пока смотрели другое, время ушло
     for (int i = 0; i < 2; ++i) if (m_panel[i].window) m_panel[i].window->setTitle(panelTitle(Panel(i)));
     arrange();

@@ -9,6 +9,7 @@
 #include <set>
 #include <cmath>
 #include <map>
+#include <optional>
 
 namespace core {
 namespace {
@@ -138,8 +139,8 @@ struct Leaves {
     }
 };
 
-Json generalJson(const Project &p) { return p.settings()->subs; }
-Json shownJson(const Project &p, const Cue &c) {
+const Json &generalJson(const Project &p) { return p.settings()->subs; }
+const Json &shownJson(const Project &p, const Cue &c) {             // живёт, пока жив объект в проекте
     if (!c.style.isNull()) return c.style;
     if (const auto who = speakerOf(p, c); who && !who->style.isNull()) return who->style;
     return generalJson(p);
@@ -278,12 +279,17 @@ bool restyle(Project &p, Level level, const Picked &cues, const Restyle &f) {
     }
     bool any = false;
     if (level == Level::Person) return restylePeople(p, speakers(p, cues), f);
+    // У выделенных вид обычно один на всех: одинаковый считается один раз
+    std::map<std::string, std::optional<Json>> made;
     for (const Id &id : cues) {
         const auto c = p.get<Cue>(id);
-        CueStyle s;
-        if (!c || lockedOn(p, *c) || !changes(f, shownJson(p, *c), s)) continue;
+        if (!c || lockedOn(p, *c)) continue;
+        const Json &was = shownJson(p, *c);
+        const auto [at, fresh] = made.try_emplace(was.dump());
+        if (fresh) if (CueStyle s; changes(f, was, s)) at->second = toJson(s);
+        if (!at->second) continue;
         Cue n = *c;
-        n.style = toJson(s);
+        n.style = *at->second;
         p.put(std::move(n));
         any = true;
     }

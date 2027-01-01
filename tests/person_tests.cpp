@@ -45,6 +45,7 @@ static void assigning() {
     const Rows before = rowsOf(p);
     lock(p, y, true);
     CHECK(setSpeaker(p, {x, y, z}, ivan) && who(x) == ivan && !who(y) && who(z) == ivan && p.get<Cue>(x)->byHand);
+    { Project q = p; setSpeaker(q, {z}, anna); auto n = cueCounts(q); CHECK(n[ivan] == cuesOf(q, ivan) && n[anna] == cuesOf(q, anna) && n.size() == 2); }
     CHECK(!setSpeaker(p, {x, y}, ivan) && setSpeaker(p, {z}, anna) && cuesOf(p, ivan) == 1 && cuesOf(p, anna) == 1);
     // Порядок — по первому появлению; цвет на таймлайне и после частичного обновления
     CHECK(setSpeaker(p, {x}, anna) && setSpeaker(p, {z}, ivan) && persons(p)[0]->id == anna && persons(p)[1]->id == ivan);

@@ -482,6 +482,8 @@ std::string SoundTab::signature() const {
 void SoundTab::show(const core::Project &p, const core::SoundPick &pick) {
     m_project = p;
     m_pick = pick;
+    m_stale = seen && !seen();
+    if (m_stale) return;
     // Слева
     const bool any = core::hasSounds(p);
     m_empty->setVisible(!any);
@@ -670,8 +672,8 @@ void SoundTab::buttons(QBoxLayout *v, bool locked) {
     m_fill.push_back([this] { if (m_places) m_places->setNow(placeNow()); });
 }
 
-void SoundTab::setBetterOpen(bool on) { if (on != m_betterOpen) { m_betterOpen = on; fill(); } }
-void SoundTab::setBettering(double part) { if (part != m_bettering) { m_bettering = part; fill(); } }
+void SoundTab::setBetterOpen(bool on) { if (on != m_betterOpen) { m_betterOpen = on; renew(); } }
+void SoundTab::setBettering(double part) { if (part != m_bettering) { m_bettering = part; renew(); } }
 
 PlacePopup::Now SoundTab::placeNow() const {
     PlacePopup::Now n;
@@ -1050,6 +1052,7 @@ void SoundTab::outputPage(QBoxLayout *v) {
 }
 
 void SoundTab::buildRight() {
+    if (m_stale) return;
     auto *page = static_cast<QVBoxLayout *>(m_right->layout());
     clear(page);
     m_fill.clear();
@@ -1093,6 +1096,7 @@ void SoundTab::heard(const sound::Heard &h, double seconds, bool playing) {
     m_whole = h.whole;
     m_peak = h.peak;
     m_output->setLoudness(m_whole);
+    if (m_stale) return;
     for (const auto &f : m_numbers) f();
 }
 

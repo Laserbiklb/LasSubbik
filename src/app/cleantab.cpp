@@ -188,7 +188,7 @@ void CleanTab::buildLeft() {
     struct One { std::int64_t start; MaskList::Row row; };
     std::vector<One> all;
     m_project.each<core::Mask>([&](const core::Mask &m) {
-        const core::MaskLook l = core::lookOf(m);
+        const core::MaskLook l = core::titleOf(m);
         const auto n = numbers.find(m.id);
         all.push_back({m.start, {m.id, maskName(l, n == numbers.end() ? 0 : n->second), QString::fromStdString(core::formatMark(double(m.start) / double(core::kFlicks), 1)), l.on}});
     });
@@ -272,7 +272,7 @@ void CleanTab::settings(QBoxLayout *v) {
         const auto m = main_();
         if (!m) return;
         QString name = tx("clean.many").arg(m_masks.size());
-        if (one) { const auto n = core::maskNumbers(m_project); const auto i = n.find(m->id); name = maskName(core::lookOf(*m), i == n.end() ? 0 : i->second); }
+        if (one) { const auto n = core::maskNumbers(m_project); const auto i = n.find(m->id); name = maskName(core::titleOf(*m), i == n.end() ? 0 : i->second); }
         title->setText(name);
         title->setToolTip(name);
     });

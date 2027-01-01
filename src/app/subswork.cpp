@@ -143,9 +143,7 @@ void MainWindow::makeSubs() {
     m_cues->menu = [this](const core::Id &id) { return cueMenu(id); };
     m_cues->menuUnder = [this](const core::Id &id) { return originalMenu(id); };
     m_cues->onPick = [this](const core::Picked &s, const core::Id &id) {
-        core::Picked units;                                    // вместе с соединёнными, как щелчок по таймлайну
-        for (const core::Id &x : s) for (const core::Id &u : m_timeline->unit(x)) units.insert(u);
-        m_timeline->setPicked(units, id);
+        m_timeline->setPicked(m_timeline->units(s), id);       // вместе с соединёнными, как щелчок по таймлайну
         const auto c = id ? m_workspace->project().get<core::Cue>(id) : nullptr;
         if (c && !m_player->playing()) m_player->go(c->start, false);
     };

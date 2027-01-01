@@ -12,6 +12,7 @@ void ProPicture::showPictures(const core::Project &p, const std::vector<core::Id
     m_project = p;
     m_clips = clips;
     m_picked.clear();
+    m_moving.reset();
     for (const core::Id &id : clips) if (const auto c = p.get<core::Clip>(id); c && !lockedAt(p, *c)) m_picked.insert(id);
     m_all = int(clips.size());
     m_level = core::Level::Cue;

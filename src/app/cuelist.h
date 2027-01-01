@@ -49,6 +49,7 @@ public:
     std::function<void(const core::Id &, std::size_t byte)> onSplit;           // «Разделить здесь» из поля
     std::function<void(const QString &)> onRemember;           // «Это не ошибка»
     int numberOf(const core::Id &id) const { return rowOf(id) + 1; }
+    std::map<core::Id, int> numbers() const { std::map<core::Id, int> r; for (int i = 0; i < count(); ++i) r.emplace(idAt(i), i + 1); return r; }      // всех сразу
     std::vector<TextCheck::Line> lines() const { std::vector<TextCheck::Line> r; r.reserve(m_rows.size()); for (const Row &x : m_rows) r.push_back({x.cue->id, x.cue->text}); return r; }
 
     // Для проверок

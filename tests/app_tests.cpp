@@ -371,6 +371,19 @@ static void soundPanels(const QDir &d) {
     const Id film = piece(1, voice, media(1, MediaType::Video, "интервью.mp4", 60)), song = piece(2, music, media(2, MediaType::Audio, "фон.mp3", 60)), said = piece(3, own, media(3, MediaType::Audio, "Озвучка 2", 20));
     { Clip c = *p.get<Clip>(said); c.fadeIn = kFlicks * 4 / 10; p.put(c); }
     using P = SoundPick;
+    // Открыта другая вкладка: панель не строится, а выбранное помнится; вернулись — всё на месте
+    {
+        bool open = false;
+        a.seen = [&] { return open; };
+        a.show(p, {P::Track, {}, voice});
+        a.refresh(); a.plugsChanged(); a.setSplitting(.5); a.setSplitting(-1);
+        CHECK(a.title().isEmpty() && a.strips().isEmpty() && a.pick().track == voice);
+        open = true;
+        a.wake();
+        CHECK(a.title() == "Голос" && a.strips().size() == 3);
+        a.seen = nullptr;
+        a.show(Project(), {});
+    }
     const auto shot = [&](const char *name, const P &pick, int high = 431) {
         a.onEdit = [&](Project q, const QString &, const QString &) { p = q; a.show(p, a.pick()); };
         a.show(p, pick);
@@ -1232,6 +1245,22 @@ static void decorPanel(const QDir &d) {
     for (const DecorRow *r : a.rows()) names << r->name();
     CHECK(names == QStringList({"стрелка.png", "Рисунок 2", "Рисунок 1"}));
     CHECK(a.markRow()->toggle()->isChecked() && a.markRow()->state() == "@laserbik");
+    // Сдвинули, убрали, вернули: остальные строки — те же самые, порядок и время верные
+    {
+        const Project was = p;
+        const auto first = a.rows();
+        const auto titles = [&] { QStringList l; for (const DecorRow *r : a.rows()) l << r->name(); return l; };
+        const auto placed = [&] { auto *l = a.rows()[0]->parentWidget()->layout(); bool ok = true; for (int i = 0; i < a.rows().size(); ++i) ok = ok && l->indexOf(a.rows()[i]) == i; return ok && l->count() == a.rows().size(); };
+        { Clip x = c; x.start = 100 * kFlicks; p.put(x); }
+        again();
+        CHECK(titles() == QStringList({"Рисунок 2", "Рисунок 1", "стрелка.png"}) && a.rows()[2] == first[0] && a.rows()[0] == first[1] && a.rows()[1] == first[2] && placed());
+        p.erase<Drawing>({5, 2});
+        again(); settle();
+        CHECK(titles() == QStringList({"Рисунок 1", "стрелка.png"}) && a.rows()[0] == first[2] && placed());
+        p = was;
+        again(); settle();
+        CHECK(titles() == names && a.rows()[0] == first[0] && a.rows()[2] == first[2] && placed());
+    }
     { WaterMark x = markOf(p); x.text = "@las"; a.fillMark(x); CHECK(a.markRow()->state() == "@las"); x.text.clear(); a.fillMark(x); CHECK(a.markRow()->state() == "нет текста"); again(); CHECK(a.markRow()->state() == "@laserbik"); }
     a.pictures().get(*p.get<Media>({4, 1}), 48);
     for (int i = 0; i < 200 && a.pictures().get(*p.get<Media>({4, 1}), 48).isNull(); ++i) { QThread::msleep(5); QCoreApplication::processEvents(); }
@@ -1693,7 +1722,7 @@ static void spelling(const QDir &d) {
     auto *w = new SpellWindow(&owner, live);
     Id went;
     int fixes = 0, again = 0;
-    w->number = [&](const Id &id) { return list.numberOf(id); };
+    w->number = [&] { return list.numbers(); };
     w->locked = [&](const Id &id) { return p.get<Cue>(id)->track == shut.id; };
     w->onPick = [&](const Id &id) { went = id; };
     w->onAgain = [&] { ++again; };
@@ -1768,7 +1797,7 @@ static void spelling(const QDir &d) {
     live.setLines(long_.lines());
     CHECK(until([&] { return live.count() == 300; }));
     auto *z = new SpellWindow(&owner, live);
-    z->number = [&](const Id &id) { return long_.numberOf(id); };
+    z->number = [&] { return long_.numbers(); };
     z->open();
     settle();
     CHECK(z->rows().size() == 300 && z->options().size() == 5 && z->list()->height() == 214 && z->list()->lineAt(299).startsWith("300 | слово | Своя"));
@@ -1781,7 +1810,7 @@ static void spelling(const QDir &d) {
     live.setLines({{only.id, only.text}});
     CHECK(until([&] { return live.known(only.text); }) && !live.allOnline());
     auto *n = new SpellWindow(&owner, live);
-    n->number = [](const Id &) { return 1; };
+    n->number = [id = only.id] { return std::map<Id, int>{{id, 1}}; };
     n->open();
     settle();
     CHECK(n->headline() == "Ошибок нет" && n->under() == "Проверена 1 реплика");

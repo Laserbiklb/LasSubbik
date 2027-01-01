@@ -142,6 +142,8 @@ void TextCheck::own() {
 }
 
 void TextCheck::setLines(std::vector<Line> lines) {
+    // Двигали, красили или меняли персонажа: тексты те же, считать нечего
+    if (std::equal(lines.begin(), lines.end(), m_lines.begin(), m_lines.end(), [](const Line &a, const Line &b) { return a.id == b.id && a.text == b.text; })) return void(emit changed());
     m_lines = std::move(lines);
     std::vector<std::string> all;
     all.reserve(m_lines.size());

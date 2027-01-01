@@ -179,11 +179,37 @@ static void paints() {
     CHECK(repaint(p, Level::Cue, {a, b}, {sec(3), false}, Paint::Letters, h) && at(a, 1).gradient.dots == h.dots && at(a, 3).gradient.dots == h.dots && at(b, 5).gradient.dots == h.dots);
 }
 
+// Вид сразу у многих — то же самое, что у каждой по очереди: с ключами и без, свой вид, персонажа и общий, запертые
+static void many() {
+    Project p;
+    const Id lane = addTrack(p, TrackType::Subs, "Субтитры", true), shut = addTrack(p, TrackType::Subs, "Заперто");
+    { Track t = *p.get<Track>(shut); t.locked = true; p.put(t); }
+    Person who; who.id = {8, 1}; who.name = "Иван"; { CueStyle s; s.size = 70; s.corners = Json::Array{1., 2., 3., 4., 5., 6., 7., 8.}; who.style = toJson(s); } p.put(who);
+    Picked all;
+    for (int i = 0; i < 60; ++i) {
+        Cue c; c.id = {3, std::uint64_t(i + 1)}; c.track = i % 11 == 10 ? shut : lane; c.start = sec(i); c.end = sec(i + 1); c.text = "Реплика";
+        if (i % 3 == 1) { CueStyle s; s.size = 40 + i % 4; c.style = toJson(s); }
+        if (i % 3 == 2) c.speaker = who.id;
+        if (i % 7 == 0) { Row r; r.keys = {{0, {{50}, {}}}, {sec(.5), {{90}, {}}}}; c.keys.set("size", r); }
+        p.put(c);
+        all.insert(c.id);
+    }
+    const Restyle grow = [](CueStyle &s) { s.size = s.size * 1.5 + 1; s.italic = true; };
+    for (const KeyPlace at : {KeyPlace{sec(14.2)}, KeyPlace{sec(14.2), true}, KeyPlace{sec(14.2), false, true}}) {
+        Project a = p, b = p;
+        CHECK(restyleAt(a, Level::Cue, all, at, grow));
+        for (const Id &id : all) restyleAt(b, Level::Cue, {id}, at, grow);
+        CHECK(same(a, b) && !same(a, p));
+    }
+    Project q = p;
+    CHECK(!restyleAt(q, Level::Cue, all, {sec(14.2)}, [](CueStyle &) {}) && same(p, q));
+}
+
 int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    moving(); letters(); leaves(); rules(); placing(); paints();
+    moving(); letters(); leaves(); rules(); placing(); paints(); many();
     std::printf("Анимации и ключи надписи: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

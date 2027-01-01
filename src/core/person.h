@@ -1,12 +1,14 @@
 #pragma once
 // Персонажи: кто говорит. Имя, цвет, свой стиль; у реплики — номер персонажа. Глава «Автосубтитры и перевод».
 #include "arrange.h"
+#include <map>
 
 namespace core {
 
 inline constexpr int kPersonName = 40;             // знаков в имени
 // По порядку первого появления; без реплик — в конце, по имени
 std::vector<std::shared_ptr<const Person>> persons(const Project &p);
+std::map<Id, int> cueCounts(const Project &p);      // у кого сколько реплик, за один проход
 int cuesOf(const Project &p, const Id &person);    // сколько реплик, вместе с теми, что в составных клипах
 std::shared_ptr<const Person> speakerOf(const Project &p, const Cue &c);
 // Имя «Персонаж N» с наименьшим свободным номером, первый незанятый цвет

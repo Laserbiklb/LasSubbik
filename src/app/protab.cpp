@@ -534,7 +534,7 @@ template <class F> void keyedOf(const core::Project &p, const core::Id &id, F f)
 
 int pointCount(const core::Project &p, const std::vector<core::Id> &ids) {
     int n = 0;
-    for (const core::Id &id : ids) keyedOf(p, id, [&](const auto &c) { n += int(c.keys.frames().size()); });
+    for (const core::Id &id : ids) keyedOf(p, id, [&](const auto &c) { if (!c.keys.empty()) n += int(c.keys.frames().size()); });
     return n;
 }
 

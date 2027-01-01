@@ -36,6 +36,7 @@ std::vector<std::shared_ptr<const Person>> persons(const Project &p) {
     return r;
 }
 
+std::map<Id, int> cueCounts(const Project &p) { std::map<Id, int> r; allOf(p).each<Cue>([&](const Cue &c) { if (c.speaker) ++r[c.speaker]; }); return r; }
 int cuesOf(const Project &p, const Id &person) { int n = 0; allOf(p).each<Cue>([&](const Cue &c) { n += c.speaker == person; }); return n; }
 std::shared_ptr<const Person> speakerOf(const Project &p, const Cue &c) { return c.speaker ? p.get<Person>(c.speaker) : nullptr; }
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <optional>
 
 namespace core {
 namespace {
@@ -155,10 +156,11 @@ bool drawingOpen(const Project &p, const Drawing &d, std::int64_t time) { const 
 std::vector<std::shared_ptr<const Drawing>> drawingsAt(const Project &p, std::int64_t time) {
     std::vector<std::pair<double, std::shared_ptr<const Drawing>>> v;
     if (!p.table(Kind::Drawing).size()) return {};
-    const double top = topVideo(p, time);
+    std::optional<double> top;                             // нужен, только если на этом месте есть рисунки
     p.each<Drawing>([&](const Drawing &d) {
         if (time < d.start || time >= d.end) return;
-        if (const auto t = p.get<Track>(d.track); t && t->visible && t->order < top) v.push_back({t->order, p.get<Drawing>(d.id)});
+        if (!top) top = topVideo(p, time);
+        if (const auto t = p.get<Track>(d.track); t && t->visible && t->order < *top) v.push_back({t->order, p.get<Drawing>(d.id)});
     });
     std::sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a.first != b.first ? a.first < b.first : a.second->id < b.second->id; });
     std::vector<std::shared_ptr<const Drawing>> r;

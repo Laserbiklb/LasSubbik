@@ -135,9 +135,11 @@ void SpellWindow::refresh() {
     std::map<core::Id, std::vector<SpellRow>> old;
     for (SpellRow &r : m_rows) old[r.cue].push_back(std::move(r));
     m_rows.clear();
+    const auto numbers = number ? number() : std::map<core::Id, int>();
     for (const TextCheck::Line &l : m_check.lines()) {
-        SpellRow r{l.id, number ? number(l.id) : 0, l.text, {}, locked && locked(l.id)};
-        if (!r.number) continue;
+        const auto n = numbers.find(l.id);
+        if (n == numbers.end()) continue;
+        SpellRow r{l.id, n->second, l.text, {}, locked && locked(l.id)};
         if (m_check.known(l.text)) {
             for (core::Slip &s : m_check.slips(l.id, l.text)) { r.slip = std::move(s); m_rows.push_back(r); }
         } else if (const auto i = old.find(l.id); i != old.end()) {

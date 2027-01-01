@@ -40,6 +40,7 @@ struct MaskLook {
     bool operator==(const MaskLook &) const = default;
 };
 MaskLook lookOf(const Mask &m);
+MaskLook titleOf(const Mask &m);                           // только способ, имя, номер и «вкл»: без разбора формы и штрихов
 void setLook(Mask &m, const MaskLook &l);
 // Форма от нейросети — ряд ключей form: на каждом кадре свой контур. Между ключами — форма ближайшего
 bool tracked(const Mask &m);                               // ведёт слежение: ключи его или контур от нейросети
