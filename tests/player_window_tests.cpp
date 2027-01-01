@@ -1714,7 +1714,7 @@ static void oneTime(MainWindow &w) {
     // Послушать и остановить: проект не меняется
     o->listenButton()->click();
     CHECK(until([&] { return o->listenButton()->text() == "Стоп"; }) && doc.state().pos == steps);
-    o->listenButton()->click();
+    if (o->listenButton()->text() == "Стоп") o->listenButton()->click();       // короткий звук на медленной машине мог доиграть сам
     CHECK(o->listenButton()->text() == "Послушать");
     o->applyButton()->click();
     CHECK(until([&] { return title() == "Эффект: Усилить"; }) && doc.state().pos == steps + 1 && now().get<core::Clip>(id)->edits.size() == 1);
