@@ -659,7 +659,14 @@ static void copied(MainWindow &w, const QString &dir) {
 static void frame(MainWindow &w, Settings &s, const QString &dir) {
     using namespace core;
     const auto last = [&] { const auto &h = w.messages().center().history(); return h.empty() ? Message{} : h.front(); };
-    const auto said = [&](const QString &title) { return until([&] { return QString::fromStdU32String(last().title) == title; }, 15000); };
+    // Сама программа ждёт кадр до 30 секунд и только потом говорит, что не вышло: проверка терпит дольше, а задержку называет
+    const auto said = [&](const QString &title) {
+        QElapsedTimer t;
+        t.start();
+        const bool ok = until([&] { return QString::fromStdU32String(last().title) == title; }, 45000);
+        if (t.elapsed() > 5000) std::printf("  «%s»: %s через %lld мс\n", qPrintable(title), ok ? "сказано" : "не сказано", t.elapsed());
+        return ok;
+    };
     const auto pick = w.pickFrame;
     QString offered, answer;
     w.pickFrame = [&](const QString &now) { offered = now; return answer; };
