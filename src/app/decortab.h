@@ -2,34 +2,13 @@
 // Вкладка «Оформление»: слева картинки, рисунки, водяной знак и обложка, справа настройки выбранного.
 // Листы TabDecor, TabDecorEmpty, TabDecorDraw, TabDecorMark, TabDecorCover.
 #include "bindmenu.h"
+#include "cleantab.h"
 #include "decor.h"
 #include "drawing.h"
 #include "looktab.h"
 #include "protab.h"
 #include "smallpic.h"
 #include "tabs.h"
-
-// Строка «Картинки и рисунки»: маленький кадр, имя, время начала
-class DecorRow : public Control {
-public:
-    DecorRow(const core::Id &id, const QString &name, const QString &time);
-    const core::Id &id() const { return m_id; }
-    void setPicked(bool on) { if (on != m_picked) { m_picked = on; update(); } }
-    bool picked() const { return m_picked; }
-    const QString &name() const { return m_name; }
-    std::function<void(QPainter &, const QRectF &)> picture;
-    std::function<void(const QPoint &)> onMenu;
-    QSize sizeHint() const override { return {200, 37}; }
-
-protected:
-    void paintEvent(QPaintEvent *) override;
-    void contextMenuEvent(QContextMenuEvent *e) override { if (onMenu) onMenu(e->globalPos()); }
-
-private:
-    const core::Id m_id;
-    const QString m_name, m_time;
-    bool m_picked = false;
-};
 
 // «Водяной знак», «Обложка»: кадр, название, состояние, выключатель
 class WholeRow : public Control {
@@ -101,7 +80,9 @@ public:
     std::function<void()> onWhat;                              // выбрали другое: рамка на видео
 
     // Для проверок
-    const QList<DecorRow *> &rows() const { return m_rows; }
+    const std::vector<MaskList::Row> &rows() const { return m_rows->rows(); }
+    MaskList *list() const { return m_rows; }
+    const core::Picked &picked() const { return m_picked; }
     WholeRow *markRow() const { return m_markRow; }
     void fillMark(const core::WaterMark &m);       // строка знака в списке; текст печатают — меняется вместе с ним
     WholeRow *coverRow() const { return m_coverRow; }
@@ -126,12 +107,14 @@ private:
     std::vector<core::Id> m_clips;                             // выбранные картинки
     int m_videos = 0;                                          // сколько выбрано видео
     core::Id m_drawing;
-    std::string m_built, m_listed;
+    std::string m_built;
+    core::Project m_listOf;                                    // для какого проекта собран список
+    bool m_listed = false;
     SmallPictures m_small;
     Button *m_picture, *m_draw;
-    QWidget *m_empty, *m_list, *m_listBox, *m_markPage;
+    QWidget *m_empty, *m_list, *m_markPage;
     Label *m_listTitle;
-    QList<DecorRow *> m_rows;
+    MaskList *m_rows;                                          // картинки и рисунки
     WholeRow *m_markRow, *m_coverRow;
     MarkTab *m_mark;
 };

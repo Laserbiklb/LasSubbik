@@ -37,6 +37,7 @@ public:
     const Json &operator[](std::string_view key) const;  // нет поля — null
     void set(std::string key, Json v);        // добавляет поле в конец
 
+    bool identical(const Json &o) const;      // то же самое до поля и порядка; быстрее, чем сравнивать dump()
     std::string dump() const;
     void dump(std::string &out) const;
     static bool parse(std::string_view text, Json &out);

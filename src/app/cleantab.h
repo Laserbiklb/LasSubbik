@@ -20,15 +20,16 @@ class MaskList : public QWidget {
 public:
     static constexpr int kRow = 37, kStep = 38;
     struct Row { core::Id id; QString name, time; bool on = true; bool operator==(const Row &) const = default; };
-    explicit MaskList(QWidget *parent = nullptr);
+    explicit MaskList(QWidget *parent = nullptr, int step = kStep);      // step — от строки до строки
     void setRows(std::vector<Row> rows);
     void setPicked(const core::Picked &p);
     const std::vector<Row> &rows() const { return m_rows; }
-    QRect rowRect(int i) const { return {0, i * kStep, width(), kRow}; }
+    QRect rowRect(int i) const { return {0, i * m_step, width(), kRow}; }
     std::function<void(const core::Id &, bool more)> onPick;   // more — с Ctrl: к уже выбранным
     std::function<void(const core::Id &, const QPoint &)> onMenu;
     std::function<QImage(const core::Id &)> picture;
-    QSize sizeHint() const override { return {200, int(m_rows.size()) * kStep}; }
+    std::function<void(QPainter &, const QRectF &, const core::Id &)> paint;       // вместо picture: рисует сам
+    QSize sizeHint() const override { return {200, tall()}; }
 
 protected:
     void paintEvent(QPaintEvent *e) override;
@@ -41,7 +42,9 @@ protected:
     void focusOutEvent(QFocusEvent *) override { update(); }
 
 private:
-    int at(const QPoint &p) const { const int i = p.y() < 0 ? -1 : p.y() / kStep; return i < int(m_rows.size()) ? i : -1; }
+    int at(const QPoint &p) const { const int i = p.y() < 0 || p.y() % m_step >= kStep ? -1 : p.y() / m_step; return i < int(m_rows.size()) ? i : -1; }
+    int tall() const { return m_rows.empty() ? 0 : int(m_rows.size()) * m_step - (m_step - kStep); }
+    const int m_step;
     void reveal(int i);
     std::vector<Row> m_rows;
     core::Picked m_picked;
@@ -137,4 +140,8 @@ private:
     QPointer<RiderList> m_riders;
     MaskList *m_list;
     std::map<core::Id, Small> m_small;
+    struct Under { std::int64_t at = INT64_MIN; std::vector<std::shared_ptr<const core::Clip>> clips; };
+    std::map<core::Id, Under> m_under;                         // что под маской на её первом кадре
+    core::Project m_underOf, m_listOf;                         // для какого проекта это посчитано и собран список
+    bool m_listed = false;
 };

@@ -3,6 +3,7 @@
 #include "sequence.h"
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace core {
 namespace {
@@ -108,12 +109,19 @@ std::vector<PlaceJoint> placeJoints(const Project &p, const Id &track) {
     const auto t = p.get<Track>(track);
     if (!t || t->type != int(TrackType::Audio)) return {};
     std::vector<const Clip *> all;
-    p.each<Clip>([&](const Clip &c) { if (c.track == track && !c.off) all.push_back(&c); });
+    p.each<Clip>([&](const Clip &c) { if (c.track == track) all.push_back(&c); });
     std::sort(all.begin(), all.end(), [](const Clip *a, const Clip *b) { return a->start < b->start; });
+    return placeJoints(*t, all);
+}
+std::vector<PlaceJoint> placeJoints(const Track &t, const std::vector<const Clip *> &clips) {
     std::vector<PlaceJoint> r;
-    for (std::size_t i = 0; i + 1 < all.size(); ++i) {
-        const Clip &a = *all[i], &b = *all[i + 1];
-        if (a.start + a.length != b.start || placeOf(a, *t) == placeOf(b, *t)) continue;
+    const Clip *left = nullptr;
+    for (const Clip *next : clips) {
+        if (next->off) continue;
+        const Clip *was = std::exchange(left, next);
+        if (!was) continue;
+        const Clip &a = *was, &b = *next;
+        if (a.start + a.length != b.start || placeOf(a, t) == placeOf(b, t)) continue;
         const std::int64_t most = std::min({kLongestJoint, a.length / 2, b.length / 2});
         r.push_back({a.id, b.id, b.start, std::clamp<std::int64_t>(a.placeJoint, 0, most), most});
     }

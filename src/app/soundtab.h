@@ -14,6 +14,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <utility>
 
 // Полоса дорожки или общего выхода: имя, громкость, «только эта», динамик и ползунок; уровень двух каналов — внутри ползунка
 class SoundStrip : public QWidget {
@@ -89,9 +90,11 @@ public:
     std::function<void()> onTryEnd, onHint;                    // onHint — строка внизу окна другая
     std::function<void(const core::SoundPick &)> onTune, onScene, onBetter;                       // onScene — «Подогнать под сцену», onBetter — «Улучшить голос»
     std::function<void(const core::Id &left)> onHearJoint;
+    std::function<bool()> seen;                                // видна ли вкладка: нет — новое ждёт wake(), впустую панель не строится
+    void wake() { if (std::exchange(m_stale, false)) show(core::Project(m_project), core::SoundPick(m_pick)); }
     void setBetterOpen(bool on);                               // окно «Улучшить голос» открыто
     void setBettering(double part);
-    void setSplitting(double part) { if (part != m_splitting) { m_splitting = part; fill(); } }      // «Отделить голос» считается, 0…1; −1 — нет
+    void setSplitting(double part) { if (part != m_splitting) { m_splitting = part; renew(); } }      // «Отделить голос» считается, 0…1; −1 — нет
     std::function<void()> onPlay;                            // идёт чистка: 0…1; меньше нуля — нет
     // Плагины VST3: меню (добавить — add), что с каждым и «Попробовать снова»
     std::function<QList<MenuItem>(std::function<void(const core::PluginUse &)> add)> pluginMenu;
@@ -129,6 +132,8 @@ private:
     std::string signature() const;                             // то же — строить заново не нужно
 
     core::SoundPick m_pick;
+    bool m_stale = false;
+    void renew() { if (!m_stale) fill(); }
     QWidget *m_left, *m_list, *m_empty, *m_tracksBox = nullptr;
     QList<SoundStrip *> m_strips;
     std::vector<core::Id> m_tracks;

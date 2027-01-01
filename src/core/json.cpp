@@ -1,4 +1,6 @@
 #include "json.h"
+#include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cmath>
 
@@ -181,6 +183,16 @@ void Json::set(std::string key, Json v) {
     all.emplace_back(std::move(key), std::move(v));
 }
 
+bool Json::identical(const Json &o) const {
+    if (m_v.index() != o.m_v.index()) return false;
+    if (const auto *a = std::get_if<Array>(&m_v)) { const auto &b = std::get<Array>(o.m_v); return std::equal(a->begin(), a->end(), b.begin(), b.end(), [](const Json &x, const Json &y) { return x.identical(y); }); }
+    if (const auto *a = std::get_if<Object>(&m_v)) { const auto &b = std::get<Object>(o.m_v); return std::equal(a->begin(), a->end(), b.begin(), b.end(), [](const auto &x, const auto &y) { return x.first == y.first && x.second.identical(y.second); }); }
+    if (const auto *a = std::get_if<double>(&m_v)) return std::bit_cast<std::uint64_t>(*a) == std::bit_cast<std::uint64_t>(std::get<double>(o.m_v));
+    if (const auto *a = std::get_if<std::string>(&m_v)) return *a == std::get<std::string>(o.m_v);
+    if (const auto *a = std::get_if<bool>(&m_v)) return *a == std::get<bool>(o.m_v);
+    if (const auto *a = std::get_if<std::int64_t>(&m_v)) return *a == std::get<std::int64_t>(o.m_v);
+    return true;
+}
 std::string Json::dump() const { std::string s; dump(s); return s; }
 
 void Json::dump(std::string &out) const {

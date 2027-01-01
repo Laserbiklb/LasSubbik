@@ -9,6 +9,7 @@
 #include <set>
 #include <cmath>
 #include <map>
+#include <optional>
 
 namespace core {
 namespace {
@@ -138,8 +139,8 @@ struct Leaves {
     }
 };
 
-Json generalJson(const Project &p) { return p.settings()->subs; }
-Json shownJson(const Project &p, const Cue &c) {
+const Json &generalJson(const Project &p) { return p.settings()->subs; }
+const Json &shownJson(const Project &p, const Cue &c) {             // живёт, пока жив объект в проекте
     if (!c.style.isNull()) return c.style;
     if (const auto who = speakerOf(p, c); who && !who->style.isNull()) return who->style;
     return generalJson(p);
@@ -278,12 +279,32 @@ bool restyle(Project &p, Level level, const Picked &cues, const Restyle &f) {
     }
     bool any = false;
     if (level == Level::Person) return restylePeople(p, speakers(p, cues), f);
+    // У выделенных вид обычно один на всех: одинаковый считается один раз
+    std::vector<std::optional<Json>> made;                 // новый вид; пусто — не меняется
+    std::map<const Json *, std::size_t> shared;            // общий и персонажа: узнаётся по месту, пока меняются одни реплики
+    std::map<std::string, std::size_t> own;                // свой — по содержанию
+    Json last;                                             // подряд обычно идут одинаковые: их сравнить быстрее, чем записать в текст
+    std::size_t lastAt = SIZE_MAX;
     for (const Id &id : cues) {
         const auto c = p.get<Cue>(id);
-        CueStyle s;
-        if (!c || lockedOn(p, *c) || !changes(f, shownJson(p, *c), s)) continue;
+        if (!c || lockedOn(p, *c)) continue;
+        const Json &was = shownJson(p, *c);
+        const auto count = [&] { CueStyle s; made.push_back(changes(f, was, s) ? std::optional(toJson(s)) : std::nullopt); return made.size() - 1; };
+        std::size_t at = 0;
+        if (c->style.isNull()) {
+            const auto [i, fresh] = shared.try_emplace(&was, 0);
+            if (fresh) i->second = count();
+            at = i->second;
+        } else if (lastAt != SIZE_MAX && last.identical(was)) at = lastAt;
+        else {
+            const auto [i, fresh] = own.try_emplace(was.dump(), 0);
+            if (fresh) i->second = count();
+            at = lastAt = i->second;
+            last = was;
+        }
+        if (!made[at]) continue;
         Cue n = *c;
-        n.style = toJson(s);
+        n.style = *made[at];
         p.put(std::move(n));
         any = true;
     }

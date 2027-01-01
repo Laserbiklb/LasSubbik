@@ -43,7 +43,7 @@ QString maskName(const core::MaskLook &l, int number) {
 
 // ---------------------------------------------------------------- список
 
-MaskList::MaskList(QWidget *parent) : QWidget(parent) {
+MaskList::MaskList(QWidget *parent, int step) : QWidget(parent), m_step(step) {
     setMouseTracking(true);
     setFocusPolicy(Qt::TabFocus);
     setAccessibleName(tx("clean.list"));
@@ -51,7 +51,7 @@ MaskList::MaskList(QWidget *parent) : QWidget(parent) {
 void MaskList::setRows(std::vector<Row> rows) {
     if (rows == m_rows) return;
     m_rows = std::move(rows);
-    setFixedHeight(int(m_rows.size()) * kStep);
+    setFixedHeight(tall());
     update();
 }
 void MaskList::setPicked(const core::Picked &p) {
@@ -67,7 +67,7 @@ void MaskList::reveal(int i) {
 void MaskList::paintEvent(QPaintEvent *e) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    for (int i = std::max(0, e->rect().top() / kStep); i < int(m_rows.size()) && i * kStep <= e->rect().bottom(); ++i) {
+    for (int i = std::max(0, e->rect().top() / m_step); i < int(m_rows.size()) && i * m_step <= e->rect().bottom(); ++i) {
         const Row &r = m_rows[std::size_t(i)];
         const QRect box = rowRect(i);
         const bool picked = m_picked.contains(r.id);
@@ -76,7 +76,14 @@ void MaskList::paintEvent(QPaintEvent *e) {
         p.setOpacity(r.on ? 1 : .45);
         const QRectF pic(8, box.top() + 5, 48, 27);
         round(p, pic, 3, QColor::fromRgb(kSmall));
-        if (const QImage im = picture ? picture(r.id) : QImage(); !im.isNull()) {
+        if (paint) {
+            p.save();
+            QPainterPath c;
+            c.addRoundedRect(pic, 3, 3);
+            p.setClipPath(c);
+            paint(p, pic, r.id);
+            p.restore();
+        } else if (const QImage im = picture ? picture(r.id) : QImage(); !im.isNull()) {
             p.save();
             QPainterPath c;
             c.addRoundedRect(pic, 3, 3);
@@ -184,11 +191,16 @@ void CleanTab::setFollowing(std::optional<Following> f) {
 }
 
 void CleanTab::buildLeft() {
+    bool same = m_listed;
+    for (const core::Kind k : {core::Kind::Mask, core::Kind::Clip, core::Kind::Track, core::Kind::Media, core::Kind::Settings}) same = same && m_listOf.table(k).shared(m_project.table(k));
+    if (same) return m_list->setPicked(m_picked);              // правили другое: строки и маленькие кадры те же
+    m_listed = true;
+    m_listOf = m_project;
     const auto numbers = core::maskNumbers(m_project);
     struct One { std::int64_t start; MaskList::Row row; };
     std::vector<One> all;
     m_project.each<core::Mask>([&](const core::Mask &m) {
-        const core::MaskLook l = core::lookOf(m);
+        const core::MaskLook l = core::titleOf(m);
         const auto n = numbers.find(m.id);
         all.push_back({m.start, {m.id, maskName(l, n == numbers.end() ? 0 : n->second), QString::fromStdString(core::formatMark(double(m.start) / double(core::kFlicks), 1)), l.on}});
     });
@@ -272,7 +284,7 @@ void CleanTab::settings(QBoxLayout *v) {
         const auto m = main_();
         if (!m) return;
         QString name = tx("clean.many").arg(m_masks.size());
-        if (one) { const auto n = core::maskNumbers(m_project); const auto i = n.find(m->id); name = maskName(core::lookOf(*m), i == n.end() ? 0 : i->second); }
+        if (one) { const auto n = core::maskNumbers(m_project); const auto i = n.find(m->id); name = maskName(core::titleOf(*m), i == n.end() ? 0 : i->second); }
         title->setText(name);
         title->setToolTip(name);
     });
@@ -591,8 +603,13 @@ int CleanTab::smalls() const { int n = 0; for (const auto &[id, s] : m_small) n 
 QImage CleanTab::smallOf(const core::Id &id) {
     const auto m = m_project.get<core::Mask>(id);
     if (!m) return {};
-    std::vector<std::shared_ptr<const core::Clip>> under;
-    for (const core::Layer &l : core::layersAt(m_project, m->start)) under.push_back(l.clip);
+    for (const core::Kind k : {core::Kind::Clip, core::Kind::Track, core::Kind::Media, core::Kind::Settings}) if (!m_underOf.table(k).shared(m_project.table(k))) { m_under.clear(); m_underOf = m_project; break; }
+    Under &seen = m_under[id];
+    if (seen.at != m->start) {
+        seen = {m->start, {}};
+        for (const core::Layer &l : core::layersAt(m_project, m->start)) seen.clips.push_back(l.clip);
+    }
+    const std::vector<std::shared_ptr<const core::Clip>> under = seen.clips;
     Small &s = m_small[id];
     if (s.busy || (s.mask == m && s.under == under)) return s.image;
     if (m_asking || !shoot) return s.image;

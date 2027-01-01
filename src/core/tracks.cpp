@@ -144,7 +144,7 @@ Rows rowsOf(const Project &p) {
 
 Rows rowsOf(const Project &p, const Project &was, const Rows &before) {
     struct Patch { std::vector<const Change *> out, in; };
-    const std::vector<Change> all = diff(was, p);
+    const std::vector<Change> all = diff(was, p, false);
     std::map<Id, Patch> touched;
     std::set<Id> heads;                            // менялась сама дорожка
     const auto trackOf = [](const ObjectPtr &o) { return o->kind() == Kind::Clip ? static_cast<const Clip &>(*o).track : o->kind() == Kind::Cue ? static_cast<const Cue &>(*o).track : static_cast<const Block &>(*o).track; };

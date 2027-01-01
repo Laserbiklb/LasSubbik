@@ -103,9 +103,13 @@ std::vector<engine::TimelineScene::Join> TimelinePanel::joinsOf(const core::Proj
     std::vector<engine::TimelineScene::Join> r;
     const core::Grid g(p);
     for (int i = 0; i < int(rows.rows.size()); ++i) {
-        if (rows.rows[std::size_t(i)]->track->type == int(core::TrackType::Audio))
-            for (const core::PlaceJoint &j : core::placeJoints(p, rows.rows[std::size_t(i)]->track->id))
+        if (const core::TrackRow &row = *rows.rows[std::size_t(i)]; row.track->type == int(core::TrackType::Audio)) {
+            std::vector<const core::Clip *> clips;
+            clips.reserve(row.bars.size());
+            for (const core::Bar &b : row.bars) if (b.kind == core::Kind::Clip) clips.push_back(static_cast<const core::Clip *>(b.what.get()));
+            for (const core::PlaceJoint &j : core::placeJoints(*row.track, clips))
                 r.push_back({j.left, i, secs(j.at - j.length / 2), secs(j.at + j.length / 2), secs(j.at), 0, 0, false, true});
+        }
         if (rows.rows[std::size_t(i)]->track->type != int(core::TrackType::Video)) continue;
         for (const core::Bar &b : rows.rows[std::size_t(i)]->bars) {
             const auto &c = static_cast<const core::Clip &>(*b.what);

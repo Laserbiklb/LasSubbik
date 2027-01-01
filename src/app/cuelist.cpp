@@ -12,6 +12,7 @@
 #include <QScrollBar>
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 using namespace theme;
 
@@ -72,12 +73,8 @@ QString CueList::time(const Row &r) const {
 }
 
 void CueList::show(const core::Project &p, const Look &look, bool other) {
-    // Прежние строки по номеру: проект отдаёт реплики в том же порядке, поэтому сверка идёт в один проход
-    std::vector<const Row *> was;
-    was.reserve(m_rows.size());
-    for (const Row &r : m_rows) was.push_back(&r);
-    std::sort(was.begin(), was.end(), [](const Row *a, const Row *b) { return a->cue->id < b->cue->id; });
-    std::size_t at = 0;
+    const auto same_ = [&](core::Kind k) { return m_of.table(k).shared(p.table(k)); };
+    const bool others = other || m_rows.empty() || !same_(core::Kind::Track) || !same_(core::Kind::Person) || !same_(core::Kind::Settings);
     const bool had = !m_rows.empty() && !other, relook = look.original != m_look.original || look.frames != m_look.frames;
     m_look = look;
     m_grid = core::Grid(p);
@@ -85,27 +82,50 @@ void CueList::show(const core::Project &p, const Look &look, bool other) {
     p.each<core::Track>([&](const core::Track &t) { if (t.type == int(core::TrackType::Subs)) tracks[t.id] = {t.order, t.locked}; });
     m_people.clear();
     p.each<core::Person>([&](const core::Person &x) { m_people[x.id] = {QString::fromStdString(x.name), x.color}; });
-    std::vector<Row> rows;
-    rows.reserve(p.table(core::Kind::Cue).size());
     std::set<core::Id> fresh;
-    p.table(core::Kind::Cue).each([&](const core::ObjectPtr &o) {
+    const auto rowFor = [&](const core::ObjectPtr &o, const Row *old) {
         Row r{std::static_pointer_cast<const core::Cue>(o), false, 0};
         if (const auto t = tracks.find(r.cue->track); t != tracks.end()) { r.order = t->second.first; r.locked = t->second.second; }
         if (r.cue->speaker) if (const auto w = m_people.find(r.cue->speaker); w != m_people.end()) r.tint = w->second.second;
-        while (at < was.size() && was[at]->cue->id < r.cue->id) ++at;
-        const Row *old = at < was.size() && was[at]->cue->id == r.cue->id ? was[at] : nullptr;
         const bool whole = old && old->cue == r.cue, same = whole || (old && old->cue->text == r.cue->text);
         r.foreign = whole ? old->foreign : !r.cue->original.empty() && oneLine(r.cue->original) != oneLine(r.cue->text);
         if (same && !relook && old->locked == r.locked && (whole || (old->cue->original == r.cue->original && old->cue->words.dump() == r.cue->words.dump()))) r.height = old->height;
         if (had && !same) fresh.insert(r.cue->id);
-        rows.push_back(std::move(r));
-    });
+        return r;
+    };
     // По началу, при равном — выше та, что на верхней дорожке
-    std::sort(rows.begin(), rows.end(), [&](const Row &a, const Row &b) {
+    const auto earlier = [](const Row &a, const Row &b) {
         if (a.cue->start != b.cue->start) return a.cue->start < b.cue->start;
         return a.order != b.order ? a.order < b.order : a.cue->id < b.cue->id;
-    });
-    m_rows = std::move(rows);
+    };
+    // Изменилось немного — меняются только эти строки, остальные стоят как стояли
+    std::vector<std::pair<core::ObjectPtr, core::ObjectPtr>> few;
+    if (!others && !relook) core::Table::diff(m_of.table(core::Kind::Cue), p.table(core::Kind::Cue), [&](const core::ObjectPtr &a, const core::ObjectPtr &b) { few.push_back({a, b}); });
+    if (!others && !relook && few.size() <= kFew) {
+        for (const auto &[a, b] : few) {
+            std::optional<Row> old;
+            if (a) if (const auto i = std::find_if(m_rows.begin(), m_rows.end(), [&](const Row &r) { return r.cue->id == a->id; }); i != m_rows.end()) { old = std::move(*i); m_rows.erase(i); }
+            if (!b) continue;
+            Row r = rowFor(b, old ? &*old : nullptr);
+            m_rows.insert(std::lower_bound(m_rows.begin(), m_rows.end(), r, earlier), std::move(r));
+        }
+    } else {
+        // Прежние строки по номеру: проект отдаёт реплики в том же порядке, поэтому сверка идёт в один проход
+        std::vector<const Row *> was;
+        was.reserve(m_rows.size());
+        for (const Row &r : m_rows) was.push_back(&r);
+        std::sort(was.begin(), was.end(), [](const Row *a, const Row *b) { return a->cue->id < b->cue->id; });
+        std::size_t at = 0;
+        std::vector<Row> rows;
+        rows.reserve(p.table(core::Kind::Cue).size());
+        p.table(core::Kind::Cue).each([&](const core::ObjectPtr &o) {
+            while (at < was.size() && was[at]->cue->id < o->id) ++at;
+            rows.push_back(rowFor(o, at < was.size() && was[at]->cue->id == o->id ? was[at] : nullptr));
+        });
+        std::sort(rows.begin(), rows.end(), earlier);
+        m_rows = std::move(rows);
+    }
+    m_of = p;
     if (!fresh.empty() && look.motion) { m_fresh = std::move(fresh); m_freshAt.start(); m_fade.start(); }
     if (other) { m_fresh.clear(); verticalScrollBar()->setValue(0); }
     m_hover = -1;
@@ -264,7 +284,7 @@ void CueList::setPicked(const core::Picked &picked, const core::Id &current) {
     if (m_editor && !(m_editor->id() == now)) finish(true);
     m_picked = std::move(mine);
     m_current = now;
-    if (moved && now) { m_from = now; for (int i = 0; i < count(); ++i) if (idAt(i) == now) bring(i); }
+    if (moved && now) { m_from = now; if (const int i = rowOf(now); i >= 0) bring(i); }
     viewport()->update();
 }
 

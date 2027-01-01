@@ -79,6 +79,8 @@ private:
     std::stop_source m_stop;
     QTimer m_quiet, m_again;
     bool m_busy = false;
+    void renew();                                          // тексты проекта — в память проверки
+    bool m_stale = false;
     int m_count = 0;
 };
 

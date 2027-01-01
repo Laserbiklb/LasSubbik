@@ -87,12 +87,13 @@ void Player::setProject(const core::Project &p, const core::Id &id) {
             if (was && was->path != m.path) { m_bad.remove(QString::fromStdString(m.id.text())); m_missing.erase(m.id); }
         });
     const auto kept = [&](core::Kind k) { return m_project.table(k).shared(p.table(k)); };
-    const bool sounds = other || !m_showing || !kept(core::Kind::Clip) || !kept(core::Kind::Track) || !kept(core::Kind::Media) || !kept(core::Kind::Settings) || m_project.whole != p.whole;
+    const bool sounds = other || !kept(core::Kind::Clip) || !kept(core::Kind::Track) || !kept(core::Kind::Media) || !kept(core::Kind::Settings) || m_project.whole != p.whole;
+    const bool longer = other || !kept(core::Kind::Clip) || !kept(core::Kind::Cue) || !kept(core::Kind::Mask) || !kept(core::Kind::Drawing);
     m_id = id;
     m_project = p;
     m_grid = core::Grid(p);
     const std::int64_t was = m_end;
-    m_end = core::projectEnd(p);
+    if (longer) m_end = core::projectEnd(p);
     const auto size = p.settings();
     const auto &now = std::get<engine::PreviewScene>(m_view->scene());
     const bool resized = now.frameW != size->width || now.frameH != size->height;
@@ -123,6 +124,8 @@ void Player::reread(const std::vector<core::Id> &media) {
     m_stage->reread(std::move(files));
     if (m_strips) m_strips->forget();                          // миниатюры и волна — тоже новые
     m_transport->setProject(m_project);
+    m_edits->want(m_project);                                  // не вышло, потому что файла не было, — ещё раз
+    m_speech->want(m_project);
     if (!m_playing) place(m_cursor, false, true, true);
 }
 

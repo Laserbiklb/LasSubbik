@@ -133,6 +133,15 @@ static void fresh() {
     const Id b = mask(p, .1, .1, .2, .2, 1), c = mask(p, .1, .1, .2, .2, 5);
     CHECK(!(p.get<Mask>(b)->track == m->track) && p.get<Mask>(c)->track == m->track);
     CHECK(look(p, b).number == 1 && look(p, c).number == 2 && maskNumbers(p)[c] == 2);
+    // Имя без разбора формы — то же, что и с ним
+    {
+        Mask x = *p.get<Mask>(c);
+        MaskLook l = lookOf(x);
+        l.way = MaskWay::Color; l.text = "Вывеска"; l.on = false; l.number = 7;
+        setLook(x, l);
+        const MaskLook t = titleOf(x), whole = lookOf(x);
+        CHECK(t.way == MaskWay::Color && t.text == "Вывеска" && !t.on && t.number == 7 && whole.way == t.way && whole.text == t.text && whole.on == t.on && whole.number == t.number);
+    }
     CHECK(p.get<Mask>(mask(p, .1, .1, .2, .2, 8))->end == sec(10) && p.get<Mask>(mask(p, .1, .1, .2, .2, 9.8))->end == sec(12.8));
     CHECK(!mask(p, .1, .1, .105, .5) && !addMask(p, {MaskForm::Poly, {}, {}, {{0, 0}, {1, 1}}}, 0));
     const Id thin = addMask(p, {MaskForm::Poly, {}, {}, {{.1, .5}, {.5, .5}, {.9, .5}}}, 0);

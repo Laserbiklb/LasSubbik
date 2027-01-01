@@ -24,7 +24,11 @@ bool ProCue::under(const core::Id &id, std::int64_t at) const { const auto c = m
 
 bool ProCue::points() const {
     if (m_lettersOn) return false;                             // у букв своего движения нет
-    return pointCount(m_project, {m_picked.begin(), m_picked.end()}) > 0;
+    if (!m_moving) {
+        m_moving = false;
+        for (const core::Id &id : m_picked) if (pointCount(m_project, {id})) { m_moving = true; break; }
+    }
+    return *m_moving;
 }
 
 QString ProCue::shape() const {

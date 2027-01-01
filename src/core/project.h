@@ -267,7 +267,7 @@ private:
 };
 
 struct Change { Kind kind; ObjectPtr before, after; };
-std::vector<Change> diff(const Project &from, const Project &to);
+std::vector<Change> diff(const Project &from, const Project &to, bool pieces = true);      // pieces = false — куски сравнивать по указателю: быстрее, но записанное тем же попадает в список
 void apply(Project &p, const std::vector<Change> &c, bool back);
 // Другая частота кадров: клипы, реплики, маски, их ключи и маркеры встают на ближайший кадр новой сетки
 Project withFps(Project p, std::int64_t num, std::int64_t den);

@@ -685,12 +685,12 @@ void TimelinePanel::wheel(QWheelEvent *e, double x) {
     if (!m_ease.isActive()) hoverAgain();
 }
 
-double TimelinePanel::headX() const { const auto s = scene(); return shown().x(s.clock && !s.line ? s.place(engine::nowMs()) : s.cursor); }
+double TimelinePanel::headX() const { const auto &s = scene(); return shown().x(s.clock && !s.line ? s.place(engine::nowMs()) : s.cursor); }
 bool TimelinePanel::onHead(const QPointF &p) const { return end() > 0 && p.y() >= kRuler - 18 && p.y() < kRuler && std::abs(headX() - p.x()) <= 9; }
 bool TimelinePanel::nearLine(const QPointF &p) const {
     if (p.y() < kRuler) return onHead(p);
     if (end() <= 0) return false;
-    const auto s = scene();
+    const auto &s = scene();
     const core::TimeView v = shown();
     return std::abs(v.x(s.cursor) - p.x()) <= kNear || (s.clock && std::abs(v.x(s.place(engine::nowMs())) - p.x()) <= kNear);
 }
@@ -710,7 +710,14 @@ TimelinePanel::Hit TimelinePanel::hitAt(const QPointF &p) const {
         const core::Lane &lane = m_lanes[std::size_t(h.row)];
         h.box = {a, double(kRuler + lane.y - m_scroll + 1), b - a, double(lane.h - 2)};
         h.level = core::levelHit(static_cast<const core::Clip &>(*h.bar->what), h.box, p.x(), p.y(), b - a > 21 ? 7 : 0, false);
-        for (const bool out : {false, true}) if (!h.level.what) if (const auto x = core::crossAt(m_project, static_cast<const core::Clip &>(*h.bar->what), out)) {
+        const auto cross = [&](bool out) -> std::optional<core::Cross> {
+            const core::Clip &c = static_cast<const core::Clip &>(*h.bar->what);
+            if (out) return core::crossAt(m_project, c, true);
+            // Слева — сосед по дорожке: весь проект ради него не обходим
+            for (const core::Bar *b = h.bar; b != row.bars.data();) if (--b; b->end <= c.start) { const core::Clip &left = static_cast<const core::Clip &>(*b->what); return left.joinTo == c.id ? core::crossAt(m_project, left, true) : std::nullopt; }
+            return {};
+        };
+        for (const bool out : {false, true}) if (!h.level.what) if (const auto x = cross(out)) {
             const double half = double(x->length) / 2 / double(h.bar->end - h.bar->start) * (b - a);
             if (std::abs(p.x() - (out ? b - half : a + half)) <= 5) h.level.what = out ? core::LevelHit::Out : core::LevelHit::In;
         }
@@ -737,8 +744,14 @@ void TimelinePanel::measureApart(const core::Project &p) {
 core::Picked TimelinePanel::unit(const core::Id &id) const {
     const auto x = core::pieceOf(m_project, id);
     if (!x || !x->group) return {id};
-    core::Picked s;
-    for (const auto &r : m_rows->rows) for (const core::Bar &b : r->bars) if (core::pieceOf(m_project, b.id)->group == x->group) s.insert(b.id);
+    return units({id});
+}
+core::Picked TimelinePanel::units(const core::Picked &all) const {
+    core::Picked s = all;
+    std::set<core::Id> groups;
+    for (const core::Id &id : all) if (const auto x = core::pieceOf(m_project, id); x && x->group) groups.insert(x->group);
+    if (groups.empty()) return s;
+    for (const auto &r : m_rows->rows) for (const core::Bar &b : r->bars) if (const auto x = core::pieceOf(m_project, b.id); x && x->group && groups.contains(x->group)) s.insert(b.id);
     return s;
 }
 
@@ -797,9 +810,17 @@ void TimelinePanel::appear(const core::Project &now, const std::shared_ptr<core:
     m_view->setRunning(true);
 }
 
+// Звук сам по себе, без видео и соединённых
+bool TimelinePanel::alone(const core::Id &id) const {
+    if (m_aloneKey != std::pair(m_sets, id)) { m_aloneKey = {m_sets, id}; m_alone = core::together(m_project, {id}).size() == 1; }
+    return m_alone;
+}
+
 std::int64_t TimelinePanel::cutPlace(double x) {
     const std::int64_t t = qMax<std::int64_t>(0, flicks(x));
-    const auto n = core::Magnet(m_project, {}, m_cursor).near_(t, reach());
+    const std::int64_t pull = reach();
+    if (pull > 0 && m_cutKey != std::pair(m_sets, m_cursor)) { m_cutKey = {m_sets, m_cursor}; m_cutMagnet = core::Magnet(m_project, {}, m_cursor); }
+    const auto n = pull > 0 ? m_cutMagnet.near_(t, pull) : std::nullopt;
     m_caught = n ? double(*n) / double(core::kFlicks) : -1;
     return n ? *n : t;
 }
@@ -837,7 +858,7 @@ void TimelinePanel::hover(const QPointF &p) {
         // Линия — там, где разрез и встанет: на кадре, а у одиночного звука точнее
         if (on) {
             const std::int64_t t = cutPlace(p.x());
-            const bool sound = m_rows->rows[std::size_t(h.row)]->track->type == int(core::TrackType::Audio) && core::together(m_project, {h.bar->id}).size() == 1;
+            const bool sound = m_rows->rows[std::size_t(h.row)]->track->type == int(core::TrackType::Audio) && alone(h.bar->id);
             m_cut = double(sound ? t : core::Grid(m_project).snap(t)) / double(core::kFlicks);
         } else m_cut = -1;
         m_view->setCursor(on ? Qt::SplitHCursor : Qt::ArrowCursor);
@@ -1847,7 +1868,7 @@ bool TimelinePanel::eventFilter(QObject *, QEvent *e) {
         else if (!m_rangePulled && (m_grab == Grab::RangeIn || m_grab == Grab::RangeOut || m_grab == Grab::Mark)) return true;      // ещё щелчок, а не тяга
         if (m_grab == Grab::Near && std::abs(p.x() - m_pressed.x()) >= 3) {
             // Тянут линию: расстояние до неё сохраняется, она не прыгает
-            const auto s = scene();
+            const auto &s = scene();
             const core::TimeView v = shown();
             const double red = v.x(s.cursor), line = v.x(s.place(engine::nowMs()));
             m_offset = m_pressed.x() - (std::abs(line - m_pressed.x()) < std::abs(red - m_pressed.x()) ? line : red);

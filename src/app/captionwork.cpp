@@ -493,6 +493,7 @@ void MainWindow::captionGrips(const core::Project &p, engine::PreviewScene::Grip
     if (!captionTab() || previewFull() || m_player->empty() || m_player->recording() || m_videoText) return;
     core::Id shown = m_caption ? m_caption->id : m_captionOver;
     if (!shown && m_timeline->picked().size() == 1 && !m_player->playing()) shown = *m_timeline->picked().begin();      // рамка выбранного видна всегда, а на «Субтитрах» — пока ролик стоит
+    if (!shown && m_timeline->picked().size() < 2 && m_forming == Forming::None) return;       // рисовать нечего: надписи не раскладываем
     int picked = 0;
     const auto all = letters::shownAt(p, letters::cuesAt(p, m_player->place()), m_player->place(), *letters::systemFonts());
     for (const auto &s : all) picked += m_timeline->picked().contains(s.cue->id);

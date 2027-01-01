@@ -15,10 +15,10 @@ Project withFitMark(Project now, const Project &before, const Id &import) {
 
 Project withoutTouched(const Project &before, Project now) {
     std::vector<Clip> own;
-    now.each<Clip>([&](const Clip &c) {
-        if (!c.fit) return;
-        const auto o = before.get<Clip>(c.id);
-        if (o && (o->volume != c.volume || o->levels != c.levels || !(o->sounds == c.sounds) || o->channels != c.channels || o->stream != c.stream || o->edits != c.edits || !(o->media == c.media))) own.push_back(c);
+    Table::diff(before.table(Kind::Clip), now.table(Kind::Clip), [&](const ObjectPtr &a, const ObjectPtr &b) {      // нетронутые не смотрим
+        if (!a || !b || !static_cast<const Clip &>(*b).fit) return;
+        const Clip &c = static_cast<const Clip &>(*b), *o = static_cast<const Clip *>(a.get());
+        if ((o->volume != c.volume || o->levels != c.levels || !(o->sounds == c.sounds) || o->channels != c.channels || o->stream != c.stream || o->edits != c.edits || !(o->media == c.media))) own.push_back(c);
     });
     for (Clip &c : own) { c.fit = {}; now.put(std::move(c)); }
     return now;

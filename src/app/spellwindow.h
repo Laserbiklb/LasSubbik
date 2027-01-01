@@ -3,6 +3,7 @@
 #include "checker.h"
 #include "dialog.h"
 #include <QAbstractScrollArea>
+#include <map>
 
 struct SpellRow { core::Id cue; int number = 0; std::string text; core::Slip slip; bool locked = false; };
 
@@ -36,7 +37,7 @@ public:
     void setDoing(const QString &s);                       // «LanguageTool · часть 1 из 2»; пусто — не проверяет
     void setStopped(bool on) { m_stopped = on; }           // проверку остановили
 
-    std::function<int(const core::Id &)> number;           // номер реплики в списке; 0 — её нет
+    std::function<std::map<core::Id, int>()> number;       // номера реплик в списке; кого нет — тех не показываем
     std::function<bool(const core::Id &)> locked;
     std::function<void(const core::Id &)> onPick;          // перейти к реплике
     std::function<bool(const SpellRow &, const std::string &)> onFix;      // ложь — там уже другое

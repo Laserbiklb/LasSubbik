@@ -15,6 +15,7 @@ QString language(const std::string &code) {
 void MainWindow::makeSound() {
     m_sound = new SoundTab(*m_left, *m_right, m_settings, this);
     m_sound->refuse = [this] { return m_voice->refuse(); };
+    m_sound->seen = [this] { return m_tab == Tab::Sound; };
     m_sound->onEdit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) showSound(); };
     m_sound->onLive = [this](const core::Project &p) {
         // Открыто «Улучшить голос»: пока тянут громкость, слышно по-прежнему улучшенное

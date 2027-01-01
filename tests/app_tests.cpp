@@ -371,6 +371,19 @@ static void soundPanels(const QDir &d) {
     const Id film = piece(1, voice, media(1, MediaType::Video, "интервью.mp4", 60)), song = piece(2, music, media(2, MediaType::Audio, "фон.mp3", 60)), said = piece(3, own, media(3, MediaType::Audio, "Озвучка 2", 20));
     { Clip c = *p.get<Clip>(said); c.fadeIn = kFlicks * 4 / 10; p.put(c); }
     using P = SoundPick;
+    // Открыта другая вкладка: панель не строится, а выбранное помнится; вернулись — всё на месте
+    {
+        bool open = false;
+        a.seen = [&] { return open; };
+        a.show(p, {P::Track, {}, voice});
+        a.refresh(); a.plugsChanged(); a.setSplitting(.5); a.setSplitting(-1);
+        CHECK(a.title().isEmpty() && a.strips().isEmpty() && a.pick().track == voice);
+        open = true;
+        a.wake();
+        CHECK(a.title() == "Голос" && a.strips().size() == 3);
+        a.seen = nullptr;
+        a.show(Project(), {});
+    }
     const auto shot = [&](const char *name, const P &pick, int high = 431) {
         a.onEdit = [&](Project q, const QString &, const QString &) { p = q; a.show(p, a.pick()); };
         a.show(p, pick);
@@ -1192,6 +1205,7 @@ static void decorPanel(const QDir &d) {
     int pencils = 0, menus = 0, pictures = 0;
     const auto again = [&] { a.show(p, picked, taken, at); if (a.what() == DecorTab::What::Clips) clips.show(p, picked, at); };
     const auto settle = [] { for (int i = 0; i < 4; ++i) QCoreApplication::processEvents(); };
+    const auto press = [&](int i) { QTest::mouseClick(a.list(), Qt::LeftButton, {}, a.list()->rowRect(i).center()); };
     const auto shot = [&](SidePanel &w, const QString &name) { settle(); w.grab(); settle(); CHECK(w.grab().save(d.filePath(name + ".png"))); };
     a.onEdit = [&](Project q, const QString &x, const QString &) { p = std::move(q); title = x; again(); };
     pic.onEdit = a.onEdit;
@@ -1210,7 +1224,7 @@ static void decorPanel(const QDir &d) {
     again();
     shot(left, "TabDecorEmpty-слева");
     shot(right, "TabDecorEmpty-справа");
-    CHECK(a.rows().isEmpty() && a.what() == DecorTab::What::None && !a.markRow()->toggle()->isChecked() && a.markRow()->state() == "выключена" && a.coverRow()->state() == "выключена");
+    CHECK(a.rows().empty() && a.what() == DecorTab::What::None && !a.markRow()->toggle()->isChecked() && a.markRow()->state() == "выключена" && a.coverRow()->state() == "выключена");
     a.pictureButton()->click();
     a.drawButton()->click();
     CHECK(pencils == 1 && pictures == 1);
@@ -1229,16 +1243,36 @@ static void decorPanel(const QDir &d) {
     WaterMark m = markOf(p); m.on = true; m.text = "@laserbik"; setMark(p, m);
     again();
     QStringList names;
-    for (const DecorRow *r : a.rows()) names << r->name();
+    for (const auto &r : a.rows()) names << r.name;
     CHECK(names == QStringList({"стрелка.png", "Рисунок 2", "Рисунок 1"}));
     CHECK(a.markRow()->toggle()->isChecked() && a.markRow()->state() == "@laserbik");
+    // Сдвинули, убрали, вернули: порядок и время верные; правили другое — список не пересобирается
+    {
+        const Project was = p;
+        const auto titles = [&] { QStringList l; for (const auto &r : a.rows()) l << r.name + " " + r.time; return l; };
+        const QStringList first = titles();
+        { Clip x = c; x.start = 100 * kFlicks; p.put(x); }
+        again();
+        CHECK(a.rows().size() == 3 && a.rows()[2].id == c.id && titles()[2] == "стрелка.png 1:40" && titles()[0] == first[1]);
+        p.erase<Drawing>({5, 2});
+        again();
+        CHECK(a.rows().size() == 2 && a.rows()[0].name == "Рисунок 1" && a.list()->height() == 43 + 38);
+        p = was;
+        again();
+        CHECK(titles() == first);
+        { Cue x; x.id = {9, 1}; x.end = kFlicks; p.put(x); }
+        again();
+        CHECK(titles() == first);
+        p = was;
+        again();
+    }
     { WaterMark x = markOf(p); x.text = "@las"; a.fillMark(x); CHECK(a.markRow()->state() == "@las"); x.text.clear(); a.fillMark(x); CHECK(a.markRow()->state() == "нет текста"); again(); CHECK(a.markRow()->state() == "@laserbik"); }
     a.pictures().get(*p.get<Media>({4, 1}), 48);
     for (int i = 0; i < 200 && a.pictures().get(*p.get<Media>({4, 1}), 48).isNull(); ++i) { QThread::msleep(5); QCoreApplication::processEvents(); }
 
     // Картинка: размер в единицах, поворот, видимость
-    a.rows()[0]->click();
-    CHECK(a.what() == DecorTab::What::Clips && a.clips() == std::vector<Id>{c.id} && a.rows()[0]->picked());
+    press(0);
+    CHECK(a.what() == DecorTab::What::Clips && a.clips() == std::vector<Id>{c.id} && a.picked().contains(c.id));
     shot(left, "TabDecor-слева");
     shot(right, "TabDecor-справа");
     const auto number = [&](const char *name) { return a.control<NumberField>(name); };
@@ -1254,11 +1288,11 @@ static void decorPanel(const QDir &d) {
     CHECK(clips.page()->isVisibleTo(&right));
     a.choose(DecorTab::What::Mark); settle();
     CHECK(!clips.page()->isVisibleTo(&right));
-    a.rows()[0]->click(); settle();
+    press(0); settle();
     CHECK(clips.page()->isVisibleTo(&right) && clips.onPictures() && clips.images() == std::vector<Id>{c.id});
 
     // Рисунок
-    a.rows()[1]->click();
+    press(1);
     CHECK(a.what() == DecorTab::What::Drawing);
     shot(left, "TabDecorDraw-слева");
     shot(right, "TabDecorDraw-справа");
@@ -1317,7 +1351,7 @@ static void decorPanel(const QDir &d) {
     for (int i = 0; i < 200 && a.coverRow()->state() != "Файл картинки не найден"; ++i) { right.grab(); left.grab(); QThread::msleep(5); QCoreApplication::processEvents(); again(); }
     CHECK(a.coverRow()->state() == "Файл картинки не найден");
     // Щелчок по картинке уводит от обложки; внутри составного знака и обложки нет
-    a.rows()[0]->click();
+    press(0);
     CHECK(a.what() == DecorTab::What::Clips);
 
     // Окно «Обложка через ChatGPT»
@@ -1693,7 +1727,7 @@ static void spelling(const QDir &d) {
     auto *w = new SpellWindow(&owner, live);
     Id went;
     int fixes = 0, again = 0;
-    w->number = [&](const Id &id) { return list.numberOf(id); };
+    w->number = [&] { return list.numbers(); };
     w->locked = [&](const Id &id) { return p.get<Cue>(id)->track == shut.id; };
     w->onPick = [&](const Id &id) { went = id; };
     w->onAgain = [&] { ++again; };
@@ -1768,7 +1802,7 @@ static void spelling(const QDir &d) {
     live.setLines(long_.lines());
     CHECK(until([&] { return live.count() == 300; }));
     auto *z = new SpellWindow(&owner, live);
-    z->number = [&](const Id &id) { return long_.numberOf(id); };
+    z->number = [&] { return long_.numbers(); };
     z->open();
     settle();
     CHECK(z->rows().size() == 300 && z->options().size() == 5 && z->list()->height() == 214 && z->list()->lineAt(299).startsWith("300 | слово | Своя"));
@@ -1781,7 +1815,7 @@ static void spelling(const QDir &d) {
     live.setLines({{only.id, only.text}});
     CHECK(until([&] { return live.known(only.text); }) && !live.allOnline());
     auto *n = new SpellWindow(&owner, live);
-    n->number = [](const Id &) { return 1; };
+    n->number = [id = only.id] { return std::map<Id, int>{{id, 1}}; };
     n->open();
     settle();
     CHECK(n->headline() == "Ошибок нет" && n->under() == "Проверена 1 реплика");
@@ -1797,6 +1831,34 @@ static void spelling(const QDir &d) {
     later.join();
     list.setSpelling(nullptr);
     qApp->removeEventFilter(&hide);
+}
+
+// Поменяли несколько реплик — меняются только их строки. Список тот же, что собранный с нуля; ошибки в тексте сочтены так же
+static void cueRows(const QDir &) {
+    using namespace core;
+    Project p;
+    const Id one = addTrack(p, TrackType::Subs, "Субтитры", true), two = addTrack(p, TrackType::Subs, "Субтитры 2");
+    Person who; who.id = {8, 1}; who.name = "Иван"; p.put(who);
+    unsigned seed = 7;
+    const auto any = [&](unsigned n) { seed = seed * 1103515245u + 12345u; return (seed >> 16) % n; };
+    const auto cue = [&](int n) { Cue c; c.id = {3, std::uint64_t(n + 1)}; c.track = any(3) ? one : two; c.start = std::int64_t(any(40)) * kFlicks; c.end = c.start + kFlicks; c.text = "Реплика " + std::to_string(any(50)); if (any(2)) c.original = "Line"; if (any(2)) c.speaker = who.id; return c; };
+    for (int i = 0; i < 200; ++i) p.put(cue(i));
+    CueList live;
+    live.resize(300, 400);
+    live.show(p, {false, true, false}, true);
+    int wrong = 0;
+    for (int step = 0; step < 120; ++step) {
+        for (unsigned k = any(4) + (step % 40 == 39 ? 90 : 0); k-- > 0;) { const int n = int(any(260)); if (any(4)) p.put(cue(n)); else p.erase<Cue>({3, std::uint64_t(n + 1)}); }
+        if (step % 30 == 29) { Track t = *p.get<Track>(two); t.order = -t.order - 1; t.locked = !t.locked; p.put(t); }
+        live.show(p, {false, true, false}, false);
+        CueList fresh;
+        fresh.resize(300, 400);
+        fresh.show(p, {false, true, false}, true);
+        bool same_ = live.count() == fresh.count();
+        for (int i = 0; same_ && i < live.count(); ++i) same_ = live.idAt(i) == fresh.idAt(i) && live.textAt(i) == fresh.textAt(i) && live.timeAt(i) == fresh.timeAt(i) && live.tintAt(i) == fresh.tintAt(i);
+        wrong += !same_;
+    }
+    CHECK(wrong == 0);
 }
 
 // Обновление качается: проценты в плашке, скачанное до закрытия программы не качается заново
@@ -2025,6 +2087,7 @@ int main(int argc, char **argv) {
         picturePanel(d);
         decorPanel(d);
         spelling(d);
+        cueRows(d);
         updating(d);
         fontsWindow(d);
         fontsLoad(d);

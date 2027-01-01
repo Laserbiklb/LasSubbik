@@ -64,10 +64,12 @@ bool restyleAt(Project &p, Level level, const Picked &cues, const KeyPlace &at, 
     std::map<std::string, int> kept;
     int all = 0;
     bool any = false;
+    Picked plain;                                  // ключей нет и не будет: меняется сам вид, по ключам раскладывать нечего
     for (const Id &id : cues) {
         const auto c = was.get<Cue>(id);
         if (!c || !open_(was, *c)) continue;
         ++all;
+        if (c->keys.empty() && !(at.record && !at.whole && editAt(was, *c, at.time).inside)) { plain.insert(id); continue; }
         CueStyle now = styleAt(was, *c, at.time), next = now;
         f(next);
         std::map<std::string, Value> values;
@@ -102,7 +104,7 @@ bool restyleAt(Project &p, Level level, const Picked &cues, const KeyPlace &at, 
         for (const std::string &name : mine) ++kept[name];
         if (level == Level::Cue) any = restyle(p, level, {id}, rest(mine)) || any;
     }
-    if (level == Level::Cue) return any;
+    if (level == Level::Cue) return (!plain.empty() && restyle(p, level, plain, f)) || any;
     std::set<std::string> keep;
     for (const auto &[name, n] : kept) if (n == all) keep.insert(name);
     return restyle(p, level, cues, rest(keep)) || any;

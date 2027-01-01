@@ -1,5 +1,7 @@
 #include "spell.h"
 #include <algorithm>
+#include <string_view>
+#include <unordered_set>
 
 namespace core {
 namespace {
@@ -197,9 +199,13 @@ bool mend(RichText &t, std::size_t from, std::size_t to, const std::string &was,
 // ---------------------------------------------------------------- память
 
 void SpellBook::want(std::vector<std::string> texts) {
-    std::set<std::string> seen;
+    std::unordered_set<std::string_view> seen;             // смотрит на буквы в texts: забираем их после, вторым проходом
+    seen.reserve(texts.size());
+    std::vector<std::size_t> keep;
+    for (std::size_t i = 0; i < texts.size(); ++i) if (!texts[i].empty() && seen.insert(texts[i]).second) keep.push_back(i);
     std::vector<std::string> r;
-    for (std::string &t : texts) if (!t.empty() && seen.insert(t).second) r.push_back(std::move(t));
+    r.reserve(keep.size());
+    for (const std::size_t i : keep) r.push_back(std::move(texts[i]));
     m_wanted = std::move(r);
 }
 std::vector<std::string> SpellBook::todo(double now) const {

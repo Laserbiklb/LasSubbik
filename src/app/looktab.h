@@ -97,6 +97,7 @@ protected:
     bool m_shut = false;                                       // менять нечего: не выбрано или заперто
     core::Level scopeOf(const core::Project &p) const;
     QString m_shape;
+    mutable std::optional<bool> m_moving;                      // есть ли у выбранных точки движения; пусто — ещё не смотрели
     int m_all = 0;                                             // выбрано всего
 
     bool translated() const;

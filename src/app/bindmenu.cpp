@@ -44,7 +44,7 @@ void soothe(const BindEdit &edit, const std::vector<core::Id> &ids, int calm) {
 }
 QString nameOf(const core::Mask &m, const std::map<core::Id, int> &numbers) {
     const auto n = numbers.find(m.id);
-    QString s = maskName(core::lookOf(m), n == numbers.end() ? 0 : n->second);
+    QString s = maskName(core::titleOf(m), n == numbers.end() ? 0 : n->second);
     if (s.size() > 32) s = s.left(31).trimmed() + QStringLiteral("…");
     return s + QStringLiteral(", ") + QString::fromStdString(core::formatMark(double(m.start) / double(core::kFlicks), 1));
 }

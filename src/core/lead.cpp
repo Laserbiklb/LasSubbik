@@ -267,13 +267,14 @@ bool markRides(const Project &p, const WaterMark &m, std::int64_t time) {
     return k && time >= k->start && time < k->end;
 }
 std::vector<Id> leadsFor(const Project &p, const std::vector<Id> &ids) {
+    const std::set<Id> chosen(ids.begin(), ids.end());
     std::map<Id, Id> after;                                // маска → за кем едет
     p.each<Mask>([&](const Mask &m) { if (const Bind b = bindFrom(m.bind)) after[m.id] = b.mask; });
     std::vector<std::shared_ptr<const Mask>> all;
     p.each<Mask>([&](const Mask &m) {
         Id at = m.id;                                      // идём от маски по цепочке: встретили кого-то из выбранных — нельзя
         for (std::size_t n = 0; n <= after.size() + 1; ++n) {
-            if (std::find(ids.begin(), ids.end(), at) != ids.end()) return;
+            if (chosen.contains(at)) return;
             const auto next = after.find(at);
             if (next == after.end()) break;
             at = next->second;

@@ -60,24 +60,6 @@ void paintStrokes(QPainter &p, const QRectF &r, const core::Strokes &all, double
 
 // ---------------------------------------------------------------- строки слева
 
-DecorRow::DecorRow(const core::Id &id, const QString &name, const QString &time) : m_id(id), m_name(name), m_time(time) {
-    setAccessibleName(name);
-    setFixedHeight(37);
-}
-void DecorRow::paintEvent(QPaintEvent *) {
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    if (m_picked) round(p, rect(), 5, QColor::fromRgb(kRowPick));
-    else if (hot()) round(p, rect(), 5, QColor::fromRgb(kRowOver));
-    const QRectF pic(8, 5, 48, 27);
-    round(p, pic, 3, QColor::fromRgb(kSmall));
-    if (picture) { p.save(); QPainterPath c; c.addRoundedRect(pic, 3, 3); p.setClipPath(c); picture(p, pic); p.restore(); }
-    const double time = std::ceil(textWidth(m_time, inter(12)));
-    theme::text(p, QRectF(width() - 8 - time - 2, 0, time + 2, height()), Qt::AlignRight | Qt::AlignVCenter, m_time, inter(12), QColor::fromRgb(m_picked ? kRowTime : kGray));
-    theme::text(p, QRectF(66, 0, width() - 66 - 8 - time - 10, height()), Qt::AlignLeft | Qt::AlignVCenter, m_name, inter(), QColor(kText), true);
-    if (ring()) innerLine(p, rect(), 5, 1.5, QColor(kAccent));
-}
-
 WholeRow::WholeRow(const QString &name) : m_name(name), m_switch(new Switch(name, this)) {
     setAccessibleName(name);
     setFixedHeight(41);
@@ -332,11 +314,16 @@ DecorTab::DecorTab(SidePanel &left, SidePanel &right, Settings &settings, QObjec
     head->setContentsMargins(4, 0, 4, 0);
     head->addWidget(m_listTitle);
     l->addLayout(head);
-    m_listBox = new QWidget;
-    auto *box = new QVBoxLayout(m_listBox);
-    box->setContentsMargins(0, 0, 0, 0);
-    box->setSpacing(6);
-    l->addWidget(m_listBox);
+    m_rows = new MaskList(nullptr, 43);
+    m_rows->setAccessibleName(tx("decor.list"));
+    m_rows->paint = [this](QPainter &p, const QRectF &box, const core::Id &id) {
+        if (const auto d = m_project.get<core::Drawing>(id)) { if (d->strokes) paintStrokes(p, box, *d->strokes, double(m_project.settings()->width) / m_project.settings()->height); return; }
+        const auto c = m_project.get<core::Clip>(id);
+        if (const auto m = c ? m_project.get<core::Media>(c->media) : nullptr) paintInto(p, box.adjusted(8, 5, -8, -5), m_small.get(*m, qRound(48 * p.device()->devicePixelRatioF())));
+    };
+    m_rows->onMenu = [this](const core::Id &id, const QPoint &at) { if (onMenu) onMenu(id, at); };
+    m_rows->onPick = [this](const core::Id &id, bool) { if (onPick) onPick(id); };
+    l->addWidget(m_rows);
     m_list->hide();
     auto *whole = static_cast<QVBoxLayout *>(page->findChild<QWidget *>(QStringLiteral("whole"))->layout());
     m_markRow = new WholeRow(tx("decor.mark"));
@@ -361,7 +348,7 @@ DecorTab::DecorTab(SidePanel &left, SidePanel &right, Settings &settings, QObjec
     m_mark->refuse = [this] { return refuse && refuse(); };
     m_mark->onTurn = [this](bool on) { if (onMarkTurn) onMarkTurn(on); };
     static_cast<QVBoxLayout *>(m_right->layout())->addWidget(m_markPage, 1);
-    connect(&m_small, &SmallPictures::changed, this, [this] { for (DecorRow *r : m_rows) r->update(); m_coverRow->update(); fill(); });
+    connect(&m_small, &SmallPictures::changed, this, [this] { m_rows->update(); m_coverRow->update(); fill(); });
     buildRight();
     fillWhole();
 }
@@ -409,7 +396,7 @@ void DecorTab::choose(What w) {
     m_videos = 0;
     m_drawing = {};
     if (onPick) onPick({});
-    for (DecorRow *r : m_rows) r->setPicked(false);
+    m_rows->setPicked({});
     fillWhole();
     if (signature() != m_built) buildRight();
     if (onWhat) onWhat();
@@ -436,34 +423,24 @@ void DecorTab::fillWhole() {
 }
 
 void DecorTab::buildLeft() {
-    struct One { std::int64_t start; core::Id id; QString name; };
-    std::vector<One> all;
-    m_project.each<core::Clip>([&](const core::Clip &c) { if (isPicture(m_project, c)) all.push_back({c.start, c.id, nameOf(m_project, c)}); });
-    m_project.each<core::Drawing>([&](const core::Drawing &d) { all.push_back({d.start, d.id, QString::fromStdString(d.name)}); });
-    std::sort(all.begin(), all.end(), [](const One &a, const One &b) { return std::pair(a.start, a.id) < std::pair(b.start, b.id); });
-    std::string now;
-    for (const One &x : all) now += x.id.text() + std::to_string(x.start) + x.name.toStdString() + "|";
-    m_empty->setVisible(all.empty());
-    m_list->setVisible(!all.empty());
-    if (now != m_listed) {
-        m_listed = now;
-        auto *l = static_cast<QVBoxLayout *>(m_listBox->layout());
-        board::clear(l);
-        m_rows.clear();
-        for (const One &x : all) {
-            auto *r = new DecorRow(x.id, x.name, QString::fromStdString(core::formatMark(double(x.start) / double(core::kFlicks), 1)));
-            r->picture = [this, id = x.id](QPainter &p, const QRectF &box) {
-                if (const auto d = m_project.get<core::Drawing>(id)) { if (d->strokes) paintStrokes(p, box, *d->strokes, double(m_project.settings()->width) / m_project.settings()->height); return; }
-                const auto c = m_project.get<core::Clip>(id);
-                if (const auto m = c ? m_project.get<core::Media>(c->media) : nullptr) paintInto(p, box.adjusted(8, 5, -8, -5), m_small.get(*m, qRound(48 * p.device()->devicePixelRatioF())));
-            };
-            r->onMenu = [this, id = x.id](const QPoint &at) { if (onMenu) onMenu(id, at); };
-            connect(r, &QAbstractButton::clicked, this, [this, id = x.id] { if (onPick) onPick(id); });
-            l->addWidget(r);
-            m_rows << r;
-        }
-    }
-    for (DecorRow *r : m_rows) { r->setPicked(m_picked.contains(r->id())); r->update(); }
+    bool same = m_listed;
+    for (const core::Kind k : {core::Kind::Clip, core::Kind::Drawing, core::Kind::Track, core::Kind::Media, core::Kind::Settings}) same = same && m_listOf.table(k).shared(m_project.table(k));
+    if (same) return m_rows->setPicked(m_picked);              // правили другое: список тот же
+    m_listed = true;
+    m_listOf = m_project;
+    std::vector<std::pair<std::int64_t, MaskList::Row>> all;
+    const auto add = [&](std::int64_t start, const core::Id &id, QString name) { all.push_back({start, {id, std::move(name), QString::fromStdString(core::formatMark(double(start) / double(core::kFlicks), 1))}}); };
+    m_project.each<core::Clip>([&](const core::Clip &c) { if (isPicture(m_project, c)) add(c.start, c.id, nameOf(m_project, c)); });
+    m_project.each<core::Drawing>([&](const core::Drawing &d) { add(d.start, d.id, QString::fromStdString(d.name)); });
+    std::sort(all.begin(), all.end(), [](const auto &a, const auto &b) { return std::pair(a.first, a.second.id) < std::pair(b.first, b.second.id); });
+    std::vector<MaskList::Row> rows;
+    rows.reserve(all.size());
+    for (auto &x : all) rows.push_back(std::move(x.second));
+    m_empty->setVisible(rows.empty());
+    m_list->setVisible(!rows.empty());
+    m_rows->setRows(std::move(rows));
+    m_rows->setPicked(m_picked);
+    m_rows->update();                                          // рисунок мог измениться, а строка — нет
 }
 
 std::string DecorTab::signature() const {

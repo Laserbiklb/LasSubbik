@@ -82,7 +82,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     pl.go(kFlicks, false);
     QTest::qWait(150);
     DecorTab &tab = w.decor();
-    CHECK(tab.rows().isEmpty() && tab.drawButton()->isEnabled());
+    CHECK(tab.rows().empty() && tab.drawButton()->isEnabled());
     // Ластик без рисунков не включается
     tab.drawButton()->click();
     CHECK(w.pencil() && w.penBar()->isVisible() && w.hintBar()->shown().startsWith("Ctrl+Z") && !w.penBar()->binButton()->isEnabled());
@@ -313,7 +313,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     Id pic;
     now().each<Clip>([&](const Clip &c) { if (now().get<Media>(c.media)->type == int(MediaType::Image)) pic = c.id; });
     pl.go(kFlicks + kFlicks / 5, false);
-    for (DecorRow *r : tab.rows()) if (r->id() == pic) { r->click(); break; }
+    for (int i = 0; i < int(tab.rows().size()); ++i) if (tab.rows()[std::size_t(i)].id == pic) { QTest::mouseClick(tab.list(), Qt::LeftButton, {}, tab.list()->rowRect(i).center()); break; }
     CHECK(tab.what() == DecorTab::What::Clips && until([&] { return grips() && grips()->handles; }));
     const auto place = [&] { return placementAt(*now().get<Clip>(pic), pl.place()); };
     const Placement p0 = place();

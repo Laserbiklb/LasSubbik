@@ -1,4 +1,5 @@
 // Файл проекта, отмена и восстановление: случайные правки, обрыв программы, испорченные файлы, скорость.
+#include "files.h"
 #include "session.h"
 #include "sequence.h"
 #include <atomic>
@@ -113,6 +114,7 @@ static void json() {
     CHECK(Json::parse(" { \"a\" : [ 1 , -2.5e3 , \"\\ud83d\\ude42\\n\" , null , true ] } ", j));
     CHECK(j["a"].array().size() == 5 && j["a"].array()[1].toDouble() == -2500 && j["a"].array()[2].toString() == "🙂\n");
     CHECK(Json::parse(std::string(100000, '['), j) == false);
+    { Json a = j, b; CHECK(a.identical(j) && j.identical(a)); a.set("b", 1); CHECK(!a.identical(j)); Json::parse(a.dump(), b); CHECK(a.identical(b)); b.set("b", 1.0); CHECK(!a.identical(b)); CHECK(Json().identical(Json()) && !Json("1").identical(Json(1)) && Json(.1).identical(Json(.1))); }
     CHECK(Json(INT64_MAX).dump() == "9223372036854775807" && Json(2.0).dump() == "2.0" && Json(.1).dump() == "0.1");
     Rng r(1);
     for (int i = 0; i < 2000; ++i) {
@@ -432,7 +434,11 @@ static void session() {
         action(s.doc, r); while (!s.dirty()) action(s.doc, r);
         CHECK(save(l, s, dir / "раз.lsub") == Error::None);
         const Id first = s.id();
-        CHECK(s.opened() == doc && save(l, s, dir / "два.lsub") == Error::None && s.opened() == doc && s.id() != first);
+        CHECK(s.opened() == doc);
+        const Error again = save(l, s, dir / "два.lsub");
+        CHECK(again == Error::None);
+        if (again != Error::None) std::printf("  «Сохранить как…» ответило %d, код системы %d\n", int(again), int(lastSystemError()));
+        CHECK(s.opened() == doc && s.id() != first);
         s.close();
         s.create();
         CHECK(s.opened() != doc);

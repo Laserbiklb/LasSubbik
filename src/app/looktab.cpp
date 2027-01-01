@@ -149,7 +149,7 @@ bool LookTab::translated() const {
 QString LookTab::shape() const {
     bool same = false;
     const auto who = person(&same);
-    QString r = QStringLiteral("%1 %2 %3 %4 ").arg(int(m_level)).arg(m_all).arg(m_picked.size()).arg(m_project.table(core::Kind::Cue).size() ? 1 : 0);
+    QString r = QStringLiteral("%1 %2 %3 %4 ").arg(int(m_level)).arg(qMin(m_all, 2)).arg(qMin<std::size_t>(m_picked.size(), 2)).arg(m_project.table(core::Kind::Cue).size() ? 1 : 0);
     if (who) r += QString::fromStdString(who->name) + QStringLiteral(" %1 %2 ").arg(who->color).arg(same);
     const core::CueStyle s = style();
     r += s.box ? u'1' : u'0';
@@ -159,6 +159,7 @@ QString LookTab::shape() const {
 
 void LookTab::show(const core::Project &p, const core::Picked &picked, const core::Id &current) {
     m_project = p;
+    m_moving.reset();
     m_along.clear();
     for (const core::Id &id : picked) if (const auto c = p.get<core::Clip>(id)) if (const auto t = p.get<core::Track>(c->track); t && t->type == int(core::TrackType::Image)) m_along.push_back(id);
     core::Picked open;

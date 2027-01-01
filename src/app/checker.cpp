@@ -7,6 +7,8 @@
 #include <QJsonArray>
 #include <condition_variable>
 #include <map>
+#include <algorithm>
+#include <utility>
 #include <mutex>
 #include <windows.h>
 #include <winhttp.h>
@@ -142,13 +144,19 @@ void TextCheck::own() {
 }
 
 void TextCheck::setLines(std::vector<Line> lines) {
-    m_lines = std::move(lines);
-    std::vector<std::string> all;
-    all.reserve(m_lines.size());
-    for (const Line &l : m_lines) all.push_back(l.text);
-    m_book.want(std::move(all));
-    recount();
-    if (!m_book.todo(now()).empty()) m_quiet.start();      // правят дальше — отсчёт заново
+    // Двигали, красили или меняли персонажа: тексты те же, считать нечего
+    if (std::equal(lines.begin(), lines.end(), m_lines.begin(), m_lines.end(), [](const Line &a, const Line &b) { return a.id == b.id && a.text == b.text; })) return void(emit changed());
+    // Реплики те же, у нескольких другой текст — счёт меняется только на них
+    const auto many = [this](const Line &l) { return int(slips(l.id, l.text).size()); };
+    if (lines.size() == m_lines.size() && std::equal(lines.begin(), lines.end(), m_lines.begin(), [](const Line &a, const Line &b) { return a.id == b.id; })) {
+        for (std::size_t i = 0; i < lines.size(); ++i) if (lines[i].text != m_lines[i].text) m_count += many(lines[i]) - many(m_lines[i]);
+        m_lines = std::move(lines);
+    } else {
+        m_lines = std::move(lines);
+        recount();
+    }
+    m_stale = true;                                        // какие тексты ещё не проверены, посмотрим, когда перестанут править
+    m_quiet.start();
     emit changed();
 }
 
@@ -166,8 +174,16 @@ std::vector<std::string> TextCheck::unchecked(bool all) const {
 }
 bool TextCheck::allOnline() const { return unchecked(false).empty(); }
 
+void TextCheck::renew() {
+    if (!std::exchange(m_stale, false)) return;
+    std::vector<std::string> all;
+    all.reserve(m_lines.size());
+    for (const Line &l : m_lines) all.push_back(l.text);
+    m_book.want(std::move(all));
+}
 void TextCheck::live() {
     if (m_busy) return;                                    // закончит — посмотрит снова
+    renew();
     const auto todo = m_book.todo(now());
     if (todo.empty()) return;
     m_busy = true;
@@ -185,6 +201,7 @@ std::function<TextChecked(std::vector<std::string>, std::stop_token, TextCheck::
 
 void TextCheck::take(TextChecked r) {
     if (r.stopped) return;
+    renew();
     for (const bool online : {true, false}) {
         std::vector<std::string> t;
         std::vector<std::vector<core::Slip>> f;

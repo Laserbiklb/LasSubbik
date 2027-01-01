@@ -29,7 +29,7 @@ void MainWindow::openSpelling() {
     if (m_spell) { m_spell->raise(); m_spell->activateWindow(); return; }
     if (m_text->lines().empty()) return m_hint->flash(tx("spell.empty"));
     m_spell = new SpellWindow(this, *m_text);
-    m_spell->number = [this](const core::Id &id) { return m_cues->numberOf(id); };
+    m_spell->number = [this] { return m_cues->numbers(); };
     m_spell->locked = [this](const core::Id &id) { const auto c = m_workspace->project().get<core::Cue>(id); const auto t = c ? m_workspace->project().get<core::Track>(c->track) : nullptr; return !t || t->locked; };
     m_spell->onPick = [this](const core::Id &id) {
         const auto c = m_workspace->project().get<core::Cue>(id);
