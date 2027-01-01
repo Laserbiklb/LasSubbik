@@ -1253,7 +1253,7 @@ static void decorPanel(const QDir &d) {
         const QStringList first = titles();
         { Clip x = c; x.start = 100 * kFlicks; p.put(x); }
         again();
-        CHECK(a.rows().size() == 3 && a.rows()[2].id == c.id && titles()[2] == "стрелка.png 1:40" && titles()[0] == first[1]);
+        CHECK(a.rows().size() == 3 && a.rows()[2].id == c.id && titles()[2] == "стрелка.png 01:40" && titles()[0] == first[1]);
         p.erase<Drawing>({5, 2});
         again();
         CHECK(a.rows().size() == 2 && a.rows()[0].name == "Рисунок 1" && a.list()->height() == 43 + 38);

@@ -61,7 +61,7 @@ names = ['core', 'project', 'home', 'speed', 'level', 'effect', 'edit', 'duck', 
          'veil', 'spoken', 'dictation', 'online', 'tongue', 'eyes', 'burnedfind', 'who', 'follower', 'holder'] if whole == 'всё' else [])
 THIRDS = 3
 # Сколько секунд идут самые долгие: по ним работа делится поровну. Устареет — части станут неровными, но ничего не пропадёт
-LONG = {'player 7': 117, 'player 4': 112, 'vst': 100, 'light': 97, 'transport 1': 82, 'strips': 72, 'caption': 61, 'player 14': 54, 'player 0': 52, 'player 19': 49, 'record': 46, 'paints': 43, 'mask': 42,
+LONG = {'app': 60, 'player 7': 117, 'player 4': 112, 'vst': 100, 'light': 97, 'transport 1': 82, 'strips': 72, 'caption': 61, 'player 14': 54, 'player 0': 52, 'player 19': 49, 'record': 46, 'paints': 43, 'mask': 42,
         'compose': 39, 'veil': 36, 'media': 34, 'fx': 31, 'рендер кадров': 28, 'engine': 27, 'project': 25, 'place': 25, 'better': 23, 'player 3': 22, 'fills': 21, 'transport 0': 20, 'рендер целиком': 17}
 
 
@@ -76,6 +76,8 @@ def mine(all_, k):                          # работы части k: сам�
 together = [(n, exe(n), LONG.get(n, 4) / 4) for n in names] if whole != 'окна' else []       # идут по четыре сразу
 alone = []
 if whole == 'всё':
+    # С папкой снимков app проверяет ещё и панели, списки и окна: без неё они молча пропускались
+    together = [(n, line + [os.path.join(shots or 'snimki', 'paneli')] if n == 'app' else line, w) for n, line, w in together]
     together.append(('посредник', ['node', 'tools/posrednik/test.mjs'], 1))
     # Движок проверяет время кадров, а media и compose без видеокарты занимают весь процессор: он — отдельно.
     # mix, record и vst считают звук вовремя, paints, neuro и fills меряют ответ из фона: рядом с другими не успевают
