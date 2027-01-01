@@ -32,6 +32,6 @@ fs::path dataFolderFor(const fs::path &file);
 fs::path findDataFolder(const fs::path &file, const Id &project);   // нет — пустой путь
 Error markDataFolder(const fs::path &folder, const Id &project);
 
-namespace test { inline int maxPages = 0; }   // автотест: «на диске кончилось место»
+namespace test { inline thread_local int maxPages = 0; }   // автотест: «на диске кончилось место»; только своему потоку — соседние проверки сохраняют одновременно
 
 }  // namespace core
